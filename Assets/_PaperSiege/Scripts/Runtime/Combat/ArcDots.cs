@@ -25,6 +25,7 @@ namespace PaperSiege
             mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
             mat.SetInt("_ZWrite", 0);
             mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            MatAlpha.Fix(mat);
             mat.renderQueue = 3000;
             for (int i = 0; i < count; i++)
             {

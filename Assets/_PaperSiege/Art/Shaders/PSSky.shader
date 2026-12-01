@@ -28,7 +28,7 @@ Shader "PaperSiege/Sky"
     {
         Tags { "RenderType" = "Transparent" "Queue" = "Transparent-300" "RenderPipeline" = "UniversalPipeline" }
         Cull Front ZWrite Off ZTest LEqual
-        Blend SrcAlpha OneMinusSrcAlpha
+        Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha   // 12-01：透明度通道单独按“盖上去”叠（预乘合成下开口边缘才不发亮）
         Pass
         {
             Tags { "LightMode" = "UniversalForward" }

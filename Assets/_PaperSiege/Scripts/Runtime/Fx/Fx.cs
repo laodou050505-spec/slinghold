@@ -55,6 +55,7 @@ namespace PaperSiege
                 softMat.SetInt("_ZWrite", 0);
                 softMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
                 softMat.renderQueue = 3000;
+                MatAlpha.Fix(softMat);   // 12-01 真机：不设的话火苗四周露出真实房间
                 return softMat;
             }
         }
@@ -105,7 +106,7 @@ namespace PaperSiege
         {
             if (cache) return cache;
             var tex = Resources.Load<Texture2D>(res);
-            cache = new Material(Soft);
+            cache = MatAlpha.Fix(new Material(Soft));
             if (tex) { tex.wrapMode = TextureWrapMode.Clamp; cache.SetTexture("_BaseMap", tex); }
             return cache;
         }

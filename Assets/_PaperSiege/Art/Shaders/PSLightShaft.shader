@@ -54,7 +54,7 @@ Shader "PaperSiege/LightShaft"
                 float3 vd = normalize(_WorldSpaceCameraPos - i.wp);
                 float facing = abs(dot(normalize(i.n), vd));
                 float k = side * along * flow * smoothstep(0.05, 0.5, facing) * _Intensity;
-                return half4(_Color.rgb * k * 0.5, k * 0.35);
+                return half4(_Color.rgb * k * 0.5, 0);   // 12-01 预乘合成：透明度 0 = 纯叠加发光（真实房间里光柱是“照亮”，原来 α=0.35k 会把房间压暗）
             }
             ENDHLSL
         }

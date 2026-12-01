@@ -30,7 +30,7 @@ namespace PaperSiege
             g.mat = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
             g.mat.SetFloat("_Surface", 1); g.mat.SetOverrideTag("RenderType", "Transparent");
             g.mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha); g.mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            g.mat.SetInt("_ZWrite", 0); g.mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); g.mat.renderQueue = 3001;
+            g.mat.SetInt("_ZWrite", 0); g.mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); g.mat.renderQueue = 3001; MatAlpha.Fix(g.mat);
             g.mat.color = new Color(1f, 0.93f, 0.82f, 0.42f);
             foreach (var r in inst.GetComponentsInChildren<Renderer>()) { r.sharedMaterial = g.mat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; }
             g.CacheRest();

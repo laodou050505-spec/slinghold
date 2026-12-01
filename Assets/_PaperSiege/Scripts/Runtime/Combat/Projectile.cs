@@ -103,7 +103,7 @@ namespace PaperSiege
                 trailMat = new Material(Shader.Find("Universal Render Pipeline/Particles/Unlit"));
                 trailMat.SetFloat("_Surface", 1); trailMat.SetOverrideTag("RenderType", "Transparent");
                 trailMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha); trailMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-                trailMat.SetInt("_ZWrite", 0); trailMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); trailMat.renderQueue = 3000;
+                trailMat.SetInt("_ZWrite", 0); trailMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); trailMat.renderQueue = 3000; MatAlpha.Fix(trailMat);
                 return trailMat;
             }
         }

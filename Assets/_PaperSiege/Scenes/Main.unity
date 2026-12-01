@@ -208,7 +208,7 @@ MonoBehaviour:
   maxEyeTextureScale: 1.26
   enableSuperResolution: 0
   useRecommendedAntiAliasingLevel: 1
-  usePremultipliedAlpha: 0
+  usePremultipliedAlpha: 1
   useLayerBlend: 0
   srcColor: 1
   dstColor: 1

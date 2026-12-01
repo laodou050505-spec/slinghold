@@ -80,6 +80,9 @@ namespace PaperSiege
             ByteDance.PICO.XR.PXR_Manager.EnableVideoSeeThrough = true;
             // EnableVideoSeeThrough 只在值变化时才调底层；从后台切回来时底层已经关了透视，要直接再开一次
             ByteDance.PICO.XR.PXR_Plugin.Boundary.UPxr_SetSeeThroughBackground(true);
+            // 12-01 预乘合成：最终 = 游戏颜色 + 房间 × (1 − 透明度)，和 URP 标准透明混合对得上
+            // （非预乘时半透明边缘颜色被乘两次透明度发暗，叠加发光的光柱只会把房间压暗）。场景 PXR_Manager 也已勾上，这里切回前台再设一次
+            ByteDance.PICO.XR.PXR_Plugin.Render.UPxr_EnablePremultipliedAlpha(true);
             if (!cam) return;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0, 0, 0, 0);

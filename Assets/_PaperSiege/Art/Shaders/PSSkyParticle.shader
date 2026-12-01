@@ -11,7 +11,7 @@ Shader "PaperSiege/SkyParticle"
     {
         Tags { "RenderType" = "Transparent" "Queue" = "Transparent" "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
         Cull Off ZWrite Off ZTest LEqual
-        Blend SrcAlpha One   // 叠加：烟花发光
+        Blend SrcAlpha One, Zero One   // 叠加：烟花发光；透明度通道不动（12-01 预乘合成：发光直接加在画面上）
         Pass
         {
             Tags { "LightMode" = "UniversalForward" }
