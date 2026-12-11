@@ -37,7 +37,7 @@ MonoBehaviour:
   windup: 1.2
   mercySlow: 1.5
   mercyCatchRadius: 0.27
-  enemyApexMax: 2.2
+  enemyApexMax: 2.35
   supplyStart: 3
   supplyMax: 5
   supplyEvery: 20

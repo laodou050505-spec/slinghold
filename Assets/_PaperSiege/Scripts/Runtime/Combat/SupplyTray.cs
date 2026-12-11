@@ -11,6 +11,9 @@ namespace PaperSiege
         Director d;
         HandInput input;
         Transform tray;
+        public Transform Tray => tray;
+        Transform riser;
+        readonly Vector3[] flyFrom = new Vector3[2]; readonly float[] flyT = { 1f, 1f };
         readonly List<Transform> pieces = new();
         readonly Transform[] held = new Transform[2];
         readonly bool[] claimed = new bool[2];
@@ -44,7 +47,11 @@ namespace PaperSiege
             var right = Vector3.Cross(Vector3.up, a.forward);
             // 11-26 巡检：原来在右 0.30 / 前 0.34，要往右转 41° 才看得到 → 绕着头往前转到约 28°（离头的水平距离不变，手照样够得着），
             // 盘的后沿离自己城的前墙还隔约 2 cm
-            tray.SetPositionAndRotation(a.tableCenter + right * 0.21f - a.forward * 0.10f, Quaternion.LookRotation(a.forward));
+            // 12-11：放在 10 cm 高的小木架上，挪到桌子靠玩家那一边（够得着、手不用贴桌面）
+            var onTable = a.tableCenter + right * 0.22f - a.forward * 0.225f;
+            tray.SetPositionAndRotation(onTable + Vector3.up * Riser.Height, Quaternion.LookRotation(a.forward));
+            if (!riser) riser = Riser.Build(tray, "TrayRiser", onTable, tray.rotation, 0.17f, 0.115f);
+            riser.SetPositionAndRotation(onTable, tray.rotation);
             for (int i = 0; i < T.supplyStart; i++) AddPiece();
             refill = T.supplyEvery;
         }
@@ -115,7 +122,13 @@ namespace PaperSiege
                 var h = input.hands[s];
                 if (held[s])
                 {
-                    if (h.tracked && h.pinch) { held[s].position = h.pinchPoint; held[s].rotation = Quaternion.LookRotation(d.arena.forward); continue; }
+                    if (h.tracked && h.pinch)
+                    {
+                        // 看着捏取来的积木：0.22 秒从盘里飞到手上（有过程）
+                        if (flyT[s] < 1f) { flyT[s] = Mathf.Min(1f, flyT[s] + Time.deltaTime / 0.22f); held[s].position = Vector3.Lerp(flyFrom[s], h.pinchPoint, Mathf.SmoothStep(0, 1, flyT[s])) + Vector3.up * Mathf.Sin(flyT[s] * Mathf.PI) * 0.05f; }
+                        else held[s].position = h.pinchPoint;
+                        held[s].rotation = Quaternion.LookRotation(d.arena.forward); continue;
+                    }
                     Release(s);
                     continue;
                 }
@@ -124,7 +137,14 @@ namespace PaperSiege
                 // 捏到盘里的块
                 Transform best = null; float bd = IT.grabRadius + 0.02f;
                 foreach (var p in pieces) { float dd = Vector3.Distance(p.position + Vector3.up * 0.017f, h.pinchPoint); if (dd < bd) { bd = dd; best = p; } }
-                if (best) { held[s] = best; pieces.Remove(best); claimed[s] = true; }
+                if (best) { held[s] = best; pieces.Remove(best); claimed[s] = true; flyT[s] = 1f; continue; }
+                // 12-11：眼睛看着盘里的积木、手在别处捏一下 → 积木飞到手上（离皮兜近的捏留给拉弓；左手举着弓时不抢）
+                if (!input.EyeTracked) continue;
+                if (d.sling && Vector3.Distance(h.pinchPoint, d.sling.PouchRest) < IT.pouchGrab * 1.5f) continue;
+                if (s == 0 && d.sling && d.sling.Holding) continue;
+                float ba = 6f;
+                foreach (var p in pieces) { float ang = Vector3.Angle(input.Gaze.direction, p.position + Vector3.up * 0.017f - input.Gaze.origin); if (ang < ba) { ba = ang; best = p; } }
+                if (best) { held[s] = best; pieces.Remove(best); claimed[s] = true; flyFrom[s] = best.position; flyT[s] = 0f; Sfx.Place(best.position); }
             }
         }
 

@@ -87,6 +87,52 @@ namespace PaperSiege.EditorTools
             return sb.ToString();
         }
 
+        /// <summary>山岩 + 沉浸场景（12-11）：ArtSource/Models/rock → Resources/Rock（rock.fbx、三张图、world/ 三张手绘贴图），建 M_Rock / M_World / M_Plant / M_Ground</summary>
+        public static string SyncRock()
+        {
+            string src = Path.Combine(Proj, "ArtSource/Models/rock");
+            const string D = "Assets/_PaperSiege/Resources/Rock";
+            string dst = Path.Combine(Proj, D);
+            Directory.CreateDirectory(dst);
+            foreach (var n in new[] { "rock.fbx", "world.fbx" }) File.Copy(Path.Combine(src, n), Path.Combine(dst, n), true);
+            foreach (var n in new[] { "rock_albedo", "rock_mask", "rock_normal", "world_albedo", "world_mask", "world_normal" }) File.Copy(Path.Combine(src, "tex", n + ".png"), Path.Combine(dst, n + ".png"), true);
+            foreach (var n in new[] { "clouds_mask", "ground_field_mask", "ground_dab_mask" }) File.Copy(Path.Combine(src, "world", n + ".png"), Path.Combine(dst, n + ".png"), true);
+            AssetDatabase.Refresh(ImportAssetOptions.ForceUpdate);
+            Texture T(string n) => AssetDatabase.LoadAssetAtPath<Texture>($"{D}/{n}.png");
+            Material M(string name, string shader)
+            {
+                string path = $"{D}/{name}.mat";
+                var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if (!m) { m = new Material(Shader.Find(shader)); AssetDatabase.CreateAsset(m, path); }
+                m.shader = Shader.Find(shader);
+                return m;
+            }
+            // M_Rock 敌城山岩（3 米外，描边上限放宽一点）；M_World 远处的山 / 石头（描边按像素）；M_Plant 树和草（会随风摆）
+            foreach (var (name, atlas, px, line, sway) in new[] { ("M_Rock", "rock", 1.5f, 0.003f, 0f), ("M_Stone", "rock", 1.5f, 0.02f, 0f), ("M_World", "world", 1.5f, 0.12f, 0f), ("M_Plant", "world", 1.5f, 0.05f, 0.05f), ("M_Grass", "world", 0.9f, 0.0018f, 0.03f) })
+            {
+                var m = M(name, "PaperSiege/Block");
+                m.SetTexture("_Albedo", T(atlas + "_albedo")); m.SetTexture("_Mask", T(atlas + "_mask")); m.SetTexture("_Normal", T(atlas + "_normal"));
+                m.SetFloat("_PaintCover", 0f); m.SetFloat("_EmissionStrength", 0f);
+                m.SetColor("_ShadowTint", new Color(0.72f, 0.66f, 0.76f)); m.SetFloat("_Ambient", 1.1f);
+                m.SetFloat("_OutlineMaxWorld", line); m.SetFloat("_OutlineWidth", px); m.SetFloat("_Sway", sway);
+                EditorUtility.SetDirty(m);
+            }
+            foreach (var name in new[] { "M_Ground", "M_Turf" })
+            {
+                var gm = M(name, "PaperSiege/Ground");
+                gm.SetTexture("_Field", T("ground_field_mask")); gm.SetTexture("_Dab", T("ground_dab_mask"));
+                // 颜色写死在这里：材质文件会记住旧值，只改着色器默认值不生效
+                foreach (var (p, hex) in new[] { ("_Mid", "7f8a53"), ("_Dark", "627447"), ("_Light", "929b67"), ("_Dry", "a39458"), ("_Dirt", "9c815a"), ("_Ink", "465535") }) gm.SetColor(p, Palette.Hex(hex));
+                if (name == "M_Turf") { gm.SetVector("_Cap", new Vector4(-0.2f, 0.15f, -0.30f, 1f)); gm.SetVector("_FieldOfs", new Vector4(0.21f, 0.33f, 3.2f, 0)); }   // 城门在平台中心左边 0.2 m；色块缩到岩顶的尺寸
+                EditorUtility.SetDirty(gm);
+            }
+            AssetDatabase.SaveAssets();
+            var sb = new System.Text.StringBuilder();
+            foreach (var fb in new[] { "rock", "world" }) foreach (var o in AssetDatabase.LoadAllAssetsAtPath($"{D}/{fb}.fbx"))
+                if (o is Mesh mesh) sb.AppendLine($"{mesh.name} 包围盒 {mesh.bounds.min:F2} ~ {mesh.bounds.max:F2}（米）三角面 {mesh.triangles.Length / 3}");
+            return sb.ToString();
+        }
+
         /// <summary>虚拟木桌（11-27）：ArtSource/Models/table → Resources/Table，建 M_Table 材质（同积木着色器）</summary>
         public static string SyncTable()
         {

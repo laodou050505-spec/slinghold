@@ -14,7 +14,7 @@ namespace PaperSiege.EditorTools
 
         const string CoverRoot = "Assets/_PaperSiege/Resources/Cover/";
         // 11-27 补：关卡机关（Resources/Mech）、虚拟桌（Resources/Table）原来不在这里，法线 / 遮罩图被当成 sRGB 颜色图导入、模型也没写描边用的平滑法线
-        static readonly string[] ExtraRoots = { "Assets/_PaperSiege/Resources/Mech/", "Assets/_PaperSiege/Resources/Table/" };
+        static readonly string[] ExtraRoots = { "Assets/_PaperSiege/Resources/Mech/", "Assets/_PaperSiege/Resources/Table/", "Assets/_PaperSiege/Resources/Rock/" };
         static bool IsArt(string p) { p = p.Replace('\\', '/'); if (p.StartsWith(ArtRoot) || p.StartsWith(CoverRoot)) return true; foreach (var r in ExtraRoots) if (p.StartsWith(r)) return true; return false; }
         static bool IsCoverPrint(string p) { var f = System.IO.Path.GetFileName(p); return p.Replace('\\', '/').StartsWith(CoverRoot) && (f.StartsWith("banner_") || f.StartsWith("scrap_") || f.StartsWith("mark_") || f.StartsWith("flag_") || f.StartsWith("result_") || f.StartsWith("note_")); }
 
@@ -98,12 +98,14 @@ namespace PaperSiege.EditorTools
             else ti.sRGBTexture = true;
             ti.mipmapEnabled = true;
             ti.anisoLevel = 4;
+            if (f == "ground_field_mask") { ti.isReadable = true; ti.textureCompression = TextureImporterCompression.Uncompressed; ti.ClearPlatformTextureSettings("Android"); return; }   // 12-11：运行时往 A 通道画树影
+            if (f == "clouds_mask") { ti.mipmapEnabled = false; ti.wrapModeU = TextureWrapMode.Repeat; ti.wrapModeV = TextureWrapMode.Clamp; }
             if (IsCoverPrint(assetPath)) { ti.alphaIsTransparency = true; ti.wrapMode = f.StartsWith("mark_dot") ? TextureWrapMode.Repeat : TextureWrapMode.Clamp; ti.npotScale = TextureImporterNPOTScale.None; }   // 点线沿线平铺
-            ti.maxTextureSize = 2048;
+            ti.maxTextureSize = f == "clouds_mask" ? 4096 : 2048;
             ti.textureCompression = TextureImporterCompression.CompressedHQ;
             var android = ti.GetPlatformTextureSettings("Android");
             android.overridden = true;
-            android.maxTextureSize = 2048;
+            android.maxTextureSize = ti.maxTextureSize;
             android.format = f.EndsWith("_normal") ? TextureImporterFormat.ASTC_5x5 : TextureImporterFormat.ASTC_6x6;
             ti.SetPlatformTextureSettings(android);
         }

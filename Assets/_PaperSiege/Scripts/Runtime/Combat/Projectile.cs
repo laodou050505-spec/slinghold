@@ -51,8 +51,12 @@ namespace PaperSiege
         /// 预测落点：和物理引擎同一种积分（11-27：步长改成 1/72 秒后，原来的精确抛物线和引擎的“先改速度再走一步”差得更多，
         /// 1 秒飞行落点差约 7 cm —— 弹道虚线指着帅旗，弹却落在前面。现在按引擎的步长和算法逐步走，虚线和实际落点重合）
         /// </summary>
+        /// <summary>上一次 Predict 落点撞到的碰撞体（没撞到 = null）</summary>
+        public static Collider LastHit;
+
         public static Vector3 Predict(Vector3 p, Vector3 v, float radius, List<Vector3> points, float maxT = 3f, float dt = 0f)
         {
+            LastHit = null;
             points?.Clear();
             points?.Add(p);
             float step = Time.fixedDeltaTime;
@@ -67,6 +71,7 @@ namespace PaperSiege
                 if (Physics.SphereCast(p, radius * 0.8f, seg.normalized, out var hit, seg.magnitude, Layers.SolidMask, QueryTriggerInteraction.Ignore))
                 {
                     points?.Add(hit.point);
+                    LastHit = hit.collider;
                     return hit.point;
                 }
                 p = np; v = nv;
@@ -151,11 +156,27 @@ namespace PaperSiege
         }
 
         Vector3 lastPos;
-        bool hasLast;
+        bool hasLast, passedOwn;
+        /// <summary>玩家的弹穿过了自己的城（提示用）</summary>
+        public static event System.Action OwnCastleHit;
         static readonly RaycastHit[] hits = new RaycastHit[16];
         /// <summary>己方的城：弹飞过自己的城时直接穿过去（站在自己城后面拉弓，弹道经常擦过自己的塔顶）</summary>
         bool IsOwn(Block b) => b && b.castle && ((from == Side.Player && b.castle.side == Side.Player) || (from == Side.Enemy && b.castle.side == Side.Enemy));
         readonly System.Collections.Generic.List<Collider> ignored = new();
+        readonly System.Collections.Generic.HashSet<Block> passThrough = new();
+
+        /// <summary>教学演示弹：只和 keep 这一块碰撞，穿过同一座城的其余积木（陡弧线会先砸到后排、把它们撞进缺口里）</summary>
+        public void OnlyHit(Block keep)
+        {
+            if (!keep || !keep.castle) return;
+            var mine = GetComponent<Collider>();
+            foreach (var b in keep.castle.blocks)
+            {
+                if (!b || b == keep) continue;
+                passThrough.Add(b);
+                foreach (var bc in b.GetComponents<Collider>()) Physics.IgnoreCollision(mine, bc, true);
+            }
+        }
 
         void FixedUpdate()
         {
@@ -173,7 +194,7 @@ namespace PaperSiege
                     for (int i = 0; i < n; i++)
                     {
                         var b = hits[i].collider.GetComponent<Block>();
-                        if (!b || IsOwn(b) || hits[i].distance >= best) continue;
+                        if (!b || IsOwn(b) || passThrough.Contains(b) || hits[i].distance >= best) continue;
                         best = hits[i].distance; blk = b; hp = hits[i].point;
                     }
                     // 引擎漏检了（这一步已经穿进 / 穿过一块敌方积木）：按撞上处理 —— 先把积木叫醒、推一把（物理冲量照常给），再走命中效果
@@ -196,6 +217,23 @@ namespace PaperSiege
                         hasLast = false;
                         return;
                     }
+                }
+            }
+            // 12-11 PICO 反馈：新玩家对着自己的城打了好几炮（己方弹穿过自己的城、毫无反馈）。
+            // 弹穿过自己城的那一下：闷响 + 一团小灰，第一次再挂提示“那是你的城，打对面的”（之后不再提示）
+            if (from == Side.Player && !passedOwn && hasLast && Director.I && Director.I.arena && Director.I.arena.mine)
+            {
+                var mine = Director.I.arena.mine;
+                foreach (var b in mine.blocks)
+                {
+                    if (!b || b.Dead) continue;
+                    if (!b.WorldBounds.Contains(pos)) continue;
+                    passedOwn = true;
+                    Fx.Dust(pos, mine.unit, 5);
+                    Sfx.Hit(Ammo.Stone, Mat.Wood, pos);
+                    b.Hit(0.6f);
+                    OwnCastleHit?.Invoke();
+                    break;
                 }
             }
             lastPos = pos; hasLast = true;

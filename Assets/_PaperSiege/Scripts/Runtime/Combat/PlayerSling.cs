@@ -48,6 +48,8 @@ namespace PaperSiege
         public Vector3 ForkCenter => fork ? fork.TransformPoint((PropAnchors.ForkTipL + PropAnchors.ForkTipR) * (0.5f * BlockLibrary.G)) : forkPos;
         public Vector3 PouchRest => ForkCenter - aimDir * 0.03f;
         public AmmoBox Box => box;
+        /// <summary>拉弓时弹道落点上的积木（可能是自己城的 —— 教学 / 提示用）</summary>
+        public Block AimingAt { get; private set; }
 
         public void Setup(Director director)
         {
@@ -190,21 +192,23 @@ namespace PaperSiege
                 else Drop();   // 左手松开捏合：收弓
             }
             HandInput.KeepPinch[0] = state != State.Hidden && !OneHand;   // 举弓的左手一直捏着：不套用防粘连
-            if (state == State.Hidden) return;
-
-            // ── 右手：在桌上的弹盒里捏一颗 = 换弹（不架弓时也可以先选好）
+            // ── 右手：在桌上的弹盒里捏一颗 = 换弹（不架弓时也可以先选好 —— 12-11 修：原来放在“没举弓就返回”之后，不举弓根本换不了）
             if (rightFree && input.pinchDown[1] && state != State.Drawing)
             {
-                var pick = box.Pick(R.pinchPoint, 0.04f);
-                if (pick.HasValue && d.ammo.Count(pick.Value) > 0) { d.ammo.selected = pick.Value; box.Tick(); }
+                var pick = box.Pick(R.pinchPoint, 0.05f);
+                // 12-11：手伸到弹盒上捏；或者眼睛看着那一格、手在别处（离皮兜远）捏一下
+                if (!pick.HasValue && input.EyeTracked && (state == State.Hidden || Vector3.Distance(R.pinchPoint, PouchRest) > IT.pouchGrab * 1.5f)) pick = box.GazePick(input.Gaze);
+                if (pick.HasValue && d.ammo.Count(pick.Value) > 0) { d.ammo.selected = pick.Value; box.Tick(); Sfx.Place(box.SlotPos(pick.Value)); }
             }
+            if (state == State.Hidden) return;
+
             // ── 右手：抓皮兜 / 拉 / 放
             if (state == State.Held)
             {
                 if (springT >= 0.45f) aimDir = Vector3.Slerp(aimDir, HeadForward(), Time.deltaTime * 4f);   // 刚松手、皮兜还在回弹时锁住方向（否则皮兜会斜着蹭进飞出的弹）
                 if (rightFree && input.pinchDown[1])
                 {
-                    if (!box.Pick(R.pinchPoint, 0.04f).HasValue && Vector3.Distance(R.pinchPoint, PouchRest) < IT.pouchGrab && cooldown <= 0f) { state = State.Drawing; rightLostT = 0; Sfx.Grab(PouchRest); }
+                    if (!box.Pick(R.pinchPoint, 0.05f).HasValue && Vector3.Distance(R.pinchPoint, PouchRest) < IT.pouchGrab && cooldown <= 0f) { state = State.Drawing; rightLostT = 0; Sfx.Grab(PouchRest); }
                 }
             }
             else if (state == State.Drawing)
@@ -281,8 +285,15 @@ namespace PaperSiege
             loaded.gameObject.SetActive(hasAmmo);
             loaded.position = BallAt(pp);
             // 预瞄
-            if (state == State.Drawing && pull01 > 0f && hasAmmo) preview.Show(BallAt(pp), LaunchVelocity(), T.playerBallRadius);
-            else preview.Hide();
+            if (state == State.Drawing && pull01 > 0f && hasAmmo)
+            {
+                preview.Show(BallAt(pp), LaunchVelocity(), T.playerBallRadius);
+                // 12-11：落点打中的那块敌城积木描边变粗变亮（真实房间杂乱时也看得出瞄着哪一块）
+                var lb = preview.LandBlock;
+                if (lb && lb.castle && lb.castle.side == Side.Enemy && !lb.Dead) lb.aimGlow = 1f;
+                AimingAt = lb;
+            }
+            else { AimingAt = null; preview.Hide(); }
             if (state == State.Drawing) Sfx.Creak(pp, pull01);
         }
 

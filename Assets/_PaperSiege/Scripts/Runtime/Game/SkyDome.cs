@@ -62,6 +62,7 @@ namespace PaperSiege
             g.transform.SetParent(transform, false);
             g.transform.localScale = Vector3.one * 40f;
             sky = new Material(Shader.Find("PaperSiege/Sky"));
+            var ct = Resources.Load<Texture2D>("Rock/clouds_mask"); if (ct) sky.SetTexture("_CloudTex", ct);   // 沉浸模式的手绘云
             var r = g.GetComponent<MeshRenderer>();
             r.sharedMaterial = sky;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -106,6 +107,7 @@ namespace PaperSiege
             baseCenter = center; baseHalf = new Vector2(w * 0.5f, l * 0.5f); expanded = 0f;
             if (rim) Destroy(rim);
             rim = LidRim.Build(transform, center, fwd, ceilY, w, l);
+            if (Progress.Immersive) rim.SetActive(false);   // 沉浸模式没有天花板，也就没有天窗木框
             if (!shafts) { shafts = gameObject.AddComponent<LightShafts>(); shafts.sky = this; }
             SetMask(baseCenter, baseHalf);
         }
@@ -122,6 +124,12 @@ namespace PaperSiege
         {
             lidCenter = c; lidHalf = h;
             var cv = new Vector4(c.x, lidCeil, c.z, 0); var hv = new Vector4(h.x, h.y, 0, 0);
+            // 12-11 沉浸模式：没有真实房间，天空整片都画；烟花 / 光柱的遮罩也放开（开口当成 1 km 见方）
+            bool imm = Progress.Immersive;
+            Shader.SetGlobalFloat("_SkyImmersive", imm ? 1f : 0f);
+            // 沉浸模式：天空球放大到半径 110 m（远山在 30～55 m，要在天空球里面）；混合现实时 20 m 足够
+            if (dome) dome.localScale = Vector3.one * (imm ? 220f : 40f);
+            if (imm) hv = new Vector4(500f, 500f, 0, 0);
             if (sky) { sky.SetVector("_LidCenter", cv); sky.SetVector("_LidRight", lidRight); sky.SetVector("_LidFwd", lidFwd); sky.SetVector("_LidHalf", hv); }
             // 烟花粒子（SkyParticle）、光柱（LightShaft）用同一个遮罩
             Shader.SetGlobalVector("_SkyLidCenter", cv);
@@ -187,7 +195,7 @@ namespace PaperSiege
         void ResetMaskNow()
         {
             expanded = 0f;
-            if (rim) rim.SetActive(true);
+            if (rim) rim.SetActive(!Progress.Immersive);
             SetMask(baseCenter, baseHalf);
             LidRim.Fit(rim, baseCenter, lidFwd, lidCeil, baseHalf.x * 2f, baseHalf.y * 2f);
         }
@@ -421,7 +429,7 @@ namespace PaperSiege
                 var rot = Quaternion.AngleAxis(-110f * k, right) * boardRot[i];
                 var pos = pivot + Quaternion.AngleAxis(-110f * k, right) * (home - pivot) + Vector3.up * (k * k * 1.6f) + fwd * (k * k * 0.8f) + Vector3.up * wob;
                 b.SetPositionAndRotation(pos, rot);
-                b.gameObject.SetActive(k < 0.999f);
+                b.gameObject.SetActive(k < 0.999f && !Progress.Immersive);   // 沉浸模式没有盒盖
             }
         }
 
@@ -509,6 +517,9 @@ namespace PaperSiege
             var sunDir = Quaternion.AngleAxis(az, Vector3.up) * Quaternion.AngleAxis(-elev, Vector3.Cross(Vector3.up, fwd)) * fwd;
             sky.SetColor("_Zenith", zen); sky.SetColor("_Horizon", hor); sky.SetColor("_SunColor", sunC);
             sky.SetVector("_SunDir", sunDir);
+            // 沉浸场景：远处融进地平线色（16 m 起、105 m 最浓）；混合现实时 a = 0，完全不起作用
+            var haze = QualitySettings.activeColorSpace == ColorSpace.Linear ? hor.linear : hor; haze.a = Progress.Immersive ? 0.86f : 0f;
+            Shader.SetGlobalVector("_PSHaze", haze); Shader.SetGlobalVector("_PSHazeRange", new Vector4(16f, 1f / 89f, 0, 0));
             sky.SetFloat("_SunSize", F(A.sunSize, B.sunSize));
             sky.SetColor("_CloudColor", L(A.cloud, B.cloud)); sky.SetColor("_CloudShade", L(A.cloudShade, B.cloudShade));
             sky.SetFloat("_CloudCover", F(A.cover, B.cover));

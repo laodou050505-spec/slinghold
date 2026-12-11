@@ -113,6 +113,7 @@ namespace PaperSiege
             if (!sky) { sky = SkyDome.Build(this, FindAnyObjectByType<Light>()); arena.sky = sky; }
             if (NeedLayout(true)) DoLayout();
             arena.ShowTable(false);   // 封面上不放虚拟桌（封面不和游戏场景同时出现），开局时再搭起来
+            arena.ShowRock(false);    // 敌城山岩同理：沉回地下，开局升起
             levelIndex = Progress.Unlocked;
             level = Levels.Get(levelIndex);
             arena.ClearCastles();
@@ -142,7 +143,7 @@ namespace PaperSiege
             beginning = true;
             if (title) { title.Close(); title = null; }
             if (NeedLayout(false)) DoLayout();
-            float wait = arena.ShowTable(true);
+            float wait = Mathf.Max(arena.ShowTable(true), arena.ShowRock(true));   // 桌子搭起来的同时，对面的山岩从地里升起
             for (float t = 0; t < wait; t += Time.unscaledDeltaTime) yield return null;
             beginning = false;
             StartLevel(i);

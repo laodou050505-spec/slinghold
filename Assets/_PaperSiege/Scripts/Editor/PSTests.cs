@@ -505,6 +505,7 @@ namespace PaperSiege.EditorTools
             var piece = GameObject.Find("Patch").transform.position + Vector3.up * 0.017f;
             SimHands.Pose(1, piece, true); yield return null; yield return null;
             int slot = D.arena.mine.layout.items.FindIndex(x => x.piece == "W_Battlement");
+            if (!D.arena.mine.SlotEmpty(slot)) { slot = D.arena.mine.layout.items.FindIndex(x => true); for (int i = 0; i < D.arena.mine.layout.items.Count; i++) if (D.arena.mine.SlotEmpty(i)) { slot = i; break; } Debug.Log($"[教学] 注意：雉堞位没空，实际缺口在第 {slot} 格"); }
             var to = D.arena.mine.SlotCenter(slot) + Vector3.up * 0.02f;
             for (float k = 0; k < 1f; k += Time.deltaTime / 0.6f) { SimHands.Pose(1, Vector3.Lerp(piece, to, k), true); yield return null; }
             SimHands.Pose(1, to, false); yield return null; SimHands.Hide(1);
@@ -1449,16 +1450,25 @@ namespace PaperSiege.EditorTools
             yield return new WaitForSeconds(1.2f);
             C($"换语言后 English={Loc.English}：{keys()}");
             Snap(dir, "4_英文", h.position, h.position + D.arena.forward, 80);
-            // 声音
-            yield return PinchAt(cover.Tags[2].button.transform.position);
+            // 声音（12-11 起设置页第 4 块）
+            yield return PinchAt(cover.Tags[3].button.transform.position);
             yield return new WaitForSeconds(0.8f);
             C($"捏声音后 music={Progress.Music} sfx={Progress.Sfx}：{keys()}");
-            yield return PinchAt(cover.Tags[2].button.transform.position); yield return new WaitForSeconds(0.8f);
-            yield return PinchAt(cover.Tags[2].button.transform.position); yield return new WaitForSeconds(0.8f);
+            yield return PinchAt(cover.Tags[3].button.transform.position); yield return new WaitForSeconds(0.8f);
+            yield return PinchAt(cover.Tags[3].button.transform.position); yield return new WaitForSeconds(0.8f);
             C($"再捏两次 music={Progress.Music} sfx={Progress.Sfx}");
+            // 场景模式：转一圈三种（每种拍一张），回到原来的
+            int sm0 = Progress.SceneMode;
+            for (int k = 0; k < 3; k++)
+            {
+                yield return PinchAt(cover.Tags[2].button.transform.position); yield return new WaitForSeconds(1.2f);
+                C($"场景模式 → {Progress.SceneMode}：{keys()}");
+                Snap(dir, $"4b_场景{Progress.SceneMode}", h.position, h.position + D.arena.forward, 80);
+            }
+            C($"场景模式回到 {Progress.SceneMode}（原 {sm0}）");
             // 切回中文、返回
             yield return PinchAt(cover.Tags[0].button.transform.position); yield return new WaitForSeconds(1.5f);
-            yield return PinchAt(cover.Tags[3].button.transform.position); yield return new WaitForSeconds(1.0f);
+            yield return PinchAt(cover.Tags[4].button.transform.position); yield return new WaitForSeconds(1.0f);
             C($"返回后 English={Loc.English}：{keys()}");
             // 选关
             Progress.Unlocked = Mathf.Max(Progress.Unlocked, 3);
@@ -1801,6 +1811,60 @@ namespace PaperSiege.EditorTools
             }
             Projectile.Impacted -= h;
             Debug.Log($"[瞄准] 完成 步长 {Time.fixedDeltaTime * 1000:0.0}ms 平均差 {sum / Mathf.Max(1, n) * 100:0.0}cm 最大差 {worst * 100:0.0}cm 瞄哪打哪 {onTarget}/{n}（敌城一格 {GameTuning.I.enemyUnit * 100:0.0}cm）");
+        }
+
+        /// <summary>
+        /// 提示木牌穿模巡检（12-11 用户：木牌有时和自己的城穿模）：18 关逐关开局，记录 10 秒内每 0.25 秒所有木牌（含手势卡）的渲染范围
+        /// 和两座城（活着的积木）、弹盒、补给盘是否相交；同时转头（左 / 右 / 低头）让跟随木牌换位置。
+        /// </summary>
+        public static string TagClip() { foreach (var dp in Object.FindObjectsByType<DesktopPlay>()) Object.Destroy(dp); D.StartCoroutine(TagClipRun()); return "tag clip started"; }
+        static System.Collections.IEnumerator TagClipRun()
+        {
+            SimHands.scripted = true; SimHands.Hide(0); SimHands.Hide(1);
+            int total = 0, bad = 0;
+            var h = D.head.transform;
+            Progress.ClearSeen();
+            for (int lv = 0; lv < Levels.Count; lv++)
+            {
+                D.StartLevel(lv);
+                if (lv > 0) D.catapult.Stop();
+                int lvBad = 0; string what = "";
+                for (float t = 0; t < 10f; t += 0.25f)
+                {
+                    float yaw = Mathf.Sin(t * 0.9f) * 35f, pitch = 10f + Mathf.Sin(t * 0.6f) * 18f;
+                    h.rotation = Quaternion.LookRotation(D.arena.forward) * Quaternion.Euler(pitch, yaw, 0);
+                    yield return new WaitForSeconds(0.25f);
+                    foreach (var tag in Object.FindObjectsByType<HintTag>())
+                    {
+                        if (!tag.gameObject.activeInHierarchy) continue;
+                        bool any = false; var tb = new Bounds();
+                        foreach (var r in tag.GetComponentsInChildren<Renderer>()) { if (r is LineRenderer || !r.enabled || !r.gameObject.activeInHierarchy) continue; if (!any) { tb = r.bounds; any = true; } else tb.Encapsulate(r.bounds); }
+                        if (!any) continue;
+                        total++;
+                        foreach (var c in new[] { D.arena.mine, D.arena.enemy })
+                        {
+                            if (!c) continue;
+                            foreach (var b in c.blocks)
+                            {
+                                if (!b || b.Dead || !b.gameObject.activeInHierarchy) continue;
+                                if (!b.WorldBounds.Intersects(tb)) continue;
+                                // 包围盒相交再用碰撞体精确查一次
+                                bool real = false;
+                                foreach (var col in b.GetComponents<Collider>()) { var cp = col.ClosestPoint(tb.center); if (tb.Contains(cp)) { real = true; break; } }
+                                if (!real) continue;
+                                lvBad++; what = $"{(c == D.arena.mine ? "自己城" : "敌城")} {b.name} t={t:0.0}";
+                                goto nextTag;
+                            }
+                        }
+                        nextTag:;
+                    }
+                }
+                bad += lvBad;
+                Debug.Log($"[木牌穿模] 第{lv + 1}关 相交 {lvBad} 次 {what}");
+                foreach (var c in D.GetComponents<Tutorial>()) Object.Destroy(c);
+            }
+            Progress.MarkSeen("fire"); Progress.MarkSeen("empty"); Progress.MarkSeen("own");
+            Debug.Log($"[木牌穿模] 完成 抽查 {total} 次，相交 {bad} 次");
         }
 
         public static string SnapPlayer(string dir, string name) => Snap(dir, name, D.head.transform.position, D.head.transform.position + D.head.transform.forward, D.head.fieldOfView);

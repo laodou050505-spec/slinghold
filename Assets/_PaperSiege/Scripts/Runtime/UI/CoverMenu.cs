@@ -33,8 +33,9 @@ namespace PaperSiege
         static readonly Vector3 BannerTop = new(-0.168f, BarY - 0.009f, 0f);
         static readonly Vector3 LanternHook = new(0.1775f, 0.711f, 0f);
         const float ArmY = 0.40f;                       // 木签横臂（杆上铁箍的高度）
-        static readonly float[] Knots = { 0.07f, 0.13f, 0.19f, 0.25f };      // 横臂上四个挂绳结（米，沿横臂）
-        static readonly float[] Cords = { 0.02f, 0.08f, 0.14f, 0.20f };      // 四根挂绳长（木签上下错开成一列，最低一块也要高过桌面）
+        // 12-11 加第五块（设置页的“场景”）：五个结在横臂上重新匀开，绳长照样一块比一块长，错开成一列
+        static readonly float[] Knots = { 0.055f, 0.107f, 0.159f, 0.211f, 0.263f };
+        static readonly float[] Cords = { 0.02f, 0.072f, 0.124f, 0.176f, 0.228f };
         static readonly Vector3 Impact = new(-0.33f, 0.47f, 0.03f);         // 积木散开的“被打中”那一点
 
         public static CoverMenu Build(Director d)
@@ -109,7 +110,7 @@ namespace PaperSiege
             arm = Part("TagArm", root, M("CV_TagArm"), cover).transform;
             arm.localPosition = new Vector3(0, ArmY, 0);
             arm.localRotation = Quaternion.Euler(0, -158, 0);   // 主要往右、少一点朝玩家：木签那一列和旗杆错开
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < Knots.Length; i++)
             {
                 var knot = root.InverseTransformPoint(arm.TransformPoint(new Vector3(-Knots[i], -0.004f, 0)));
                 var t = HangTag.Build(root, knot, Cords[i], M("CV_Tag"), cover, i);
@@ -262,15 +263,15 @@ namespace PaperSiege
             page = p;
             string[] keys = p switch
             {
-                Page.Main => new[] { Progress.Cleared ? "从头再来" : Progress.Unlocked == 0 ? "开始游戏" : "继续游戏", "选择关卡", "设置", "退出游戏" },   // 通关后：从第一关重新打（选关仍全开）
-                Page.Settings => new[] { "切换语言\nLanguage", Progress.OneHand ? "单手弓" : "双手弓", SoundKey(), "返回" },
-                _ => new[] { "返回", null, null, null },
+                Page.Main => new[] { Progress.Cleared ? "从头再来" : Progress.Unlocked == 0 ? "开始游戏" : "继续游戏", "选择关卡", "设置", "退出游戏", null },   // 通关后：从第一关重新打（选关仍全开）
+                Page.Settings => new[] { "切换语言\nLanguage", Progress.OneHand ? "单手弓" : "双手弓", SceneKey(), SoundKey(), "返回" },
+                _ => new[] { "返回", null, null, null, null },
             };
             System.Action[] acts = p switch
             {
-                Page.Main => new System.Action[] { () => Begin(Progress.Cleared ? 0 : Progress.Unlocked), () => Go(Page.Levels), () => Go(Page.Settings), Quit },
-                Page.Settings => new System.Action[] { ToggleLanguage, () => { Progress.OneHand = !Progress.OneHand; tags[1].Retext(Progress.OneHand ? "单手弓" : "双手弓"); }, CycleSound, () => Go(Page.Main) },
-                _ => new System.Action[] { () => Go(Page.Main), null, null, null },
+                Page.Main => new System.Action[] { () => Begin(Progress.Cleared ? 0 : Progress.Unlocked), () => Go(Page.Levels), () => Go(Page.Settings), Quit, null },
+                Page.Settings => new System.Action[] { ToggleLanguage, () => { Progress.OneHand = !Progress.OneHand; tags[1].Retext(Progress.OneHand ? "单手弓" : "双手弓"); }, CycleScene, CycleSound, () => Go(Page.Main) },
+                _ => new System.Action[] { () => Go(Page.Main), null, null, null, null },
             };
             for (int i = 0; i < tags.Count; i++) tags[i].Set(keys[i], acts[i], instant, i * 0.08f);
             ShowLevels(p == Page.Levels, instant);
@@ -284,7 +285,17 @@ namespace PaperSiege
             if (Progress.Music && Progress.Sfx) Progress.Music = false;
             else if (Progress.Sfx) Progress.Sfx = false;
             else { Progress.Music = true; Progress.Sfx = true; }
-            tags[2].Retext(SoundKey());
+            tags[3].Retext(SoundKey());
+        }
+
+        // 12-11 场景模式：真实房间 → 房间调暗 → 沉浸天空 → …（切换时外景 / 透视立刻跟着变）
+        static string SceneKey() => Progress.SceneMode switch { 0 => "场景：真实房间", 1 => "场景：房间调暗", _ => "场景：沉浸天空" };
+        void CycleScene()
+        {
+            Progress.SceneMode = (Progress.SceneMode + 1) % 3;
+            tags[2].Retext(SceneKey());
+            d.arena.ApplySceneMode();
+            MRRig.Reapply();
         }
 
         void ToggleLanguage()

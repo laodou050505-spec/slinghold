@@ -2,6 +2,7 @@
 // 换提示有过程：旧牌往上荡出去（淡出）→ 换字 → 新牌从上面落下来、晃几下停住。头转得多了牌子才慢慢跟过去（不黏在脸上）。
 using System.Collections;
 using TMPro;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace PaperSiege
@@ -86,7 +87,9 @@ namespace PaperSiege
             cord.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
-        Vector3 Goal()
+        Vector3 Goal() => Avoid(RawGoal());
+
+        Vector3 RawGoal()
         {
             if (pin.HasValue) return pin.Value;
             var f = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized; var r = Vector3.Cross(Vector3.up, f);
@@ -94,6 +97,78 @@ namespace PaperSiege
             // → 挪到投石机（右 12～15°、低 15°）的右下方：约右 25°、低 23°。弹道从投石机往左上走，挡不着；
             //   比补给盘（低 53°）高得多，也不挡自己城。（第一次试低 12°：加上随机偏移，第十关还是盖住了投石机）
             return head.position + f * 0.5f + r * 0.24f - Vector3.up * 0.24f + jitter;
+        }
+
+        // ── 避让（12-11 PICO 反馈：提示木牌有时插进自己的城里）
+        // 木牌（含下面挂的手势卡）相对挂点的范围：落定时按实际渲染范围更新，没落定前用保守值
+        Vector3 relMin = new(-0.11f, -0.24f, -0.05f), relMax = new(0.11f, 0.02f, 0.05f);
+        static int obstFrame = -1;
+        static readonly List<Bounds> obst = new();
+
+        /// <summary>要避开的东西：两座城（活着的积木）、弹盒、补给盘。每帧算一次，所有木牌共用</summary>
+        static List<Bounds> Obstacles()
+        {
+            if (obstFrame == Time.frameCount) return obst;
+            obstFrame = Time.frameCount; obst.Clear();
+            var d = Director.I;
+            if (!d || !d.arena) return obst;
+            foreach (var c in new[] { d.arena.mine, d.arena.enemy })
+            {
+                if (!c) continue;
+                bool any = false; var b = new Bounds();
+                foreach (var k in c.blocks) { if (!k || k.Dead || !k.gameObject.activeInHierarchy) continue; if (!any) { b = k.WorldBounds; any = true; } else b.Encapsulate(k.WorldBounds); }
+                if (any) obst.Add(b);
+            }
+            foreach (var t in new Component[] { d.sling ? d.sling.Box : null, d.supply ? d.supply.Tray : null })
+            {
+                if (!t || !t.gameObject.activeInHierarchy) continue;
+                bool any = false; var b = new Bounds();
+                foreach (var r in t.GetComponentsInChildren<Renderer>()) { if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds); }
+                if (any) obst.Add(b);
+            }
+            return obst;
+        }
+
+        /// <summary>挂点 g 处木牌会碰到城 / 道具：先往上抬（最多 45 cm），抬不够再往玩家右侧让开</summary>
+        Vector3 Avoid(Vector3 g)
+        {
+            const float M = 0.03f;   // 离城至少 3 cm
+            for (int it = 0; it < 4; it++)
+            {
+                var box = new Bounds(); box.SetMinMax(g + relMin, g + relMax);
+                bool hit = false;
+                foreach (var o in Obstacles())
+                {
+                    var e = o; e.Expand(M * 2f);
+                    if (!e.Intersects(box)) continue;
+                    hit = true;
+                    float up = e.max.y - box.min.y;
+                    if (up <= 0.45f) g += Vector3.up * up;
+                    else
+                    {
+                        var r = head ? Vector3.ProjectOnPlane(head.right, Vector3.up).normalized : Vector3.right;
+                        float side = Vector3.Dot(e.max - box.min, r) > 0 ? Vector3.Dot(e.max, r) - Vector3.Dot(box.min, r) : 0f;
+                        g += r * Mathf.Max(0.05f, side);
+                    }
+                    break;
+                }
+                if (!hit) break;
+            }
+            return g;
+        }
+
+        /// <summary>落定后按实际渲染范围（木牌 + 手势卡）更新相对挂点的大小</summary>
+        void MeasureSelf()
+        {
+            bool any = false; var b = new Bounds();
+            foreach (var r in GetComponentsInChildren<Renderer>())
+            {
+                if (r is LineRenderer || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
+            }
+            if (!any) return;
+            relMin = Vector3.Min(b.min - transform.position, new Vector3(-0.05f, -0.1f, -0.03f));
+            relMax = Vector3.Max(b.max - transform.position, new Vector3(0.05f, 0f, 0.03f));
         }
 
         GestureCard card;
@@ -159,10 +234,17 @@ namespace PaperSiege
         {
             if (!head) return;
             // 头转了不少才慢慢跟过去
+            if (drop < 0.02f && Time.frameCount % 15 == 0) MeasureSelf();
             var g = Goal();
-            if (Vector3.Distance(g, anchorGoal) > 0.18f) anchorGoal = g;
+            // 跟随：头转得多了才跟过去；避让：新位置会碰到城就立刻挪（不等转头）
+            var cur = new Bounds(); cur.SetMinMax(anchorGoal + relMin, anchorGoal + relMax);
+            bool blocked = false;
+            foreach (var o in Obstacles()) { var e = o; e.Expand(0.06f); if (e.Intersects(cur)) { blocked = true; break; } }
+            if (blocked || Vector3.Distance(g, anchorGoal) > 0.18f) anchorGoal = g;
             var prev = anchor;
             anchor = Vector3.Lerp(anchor, anchorGoal, 1f - Mathf.Exp(-Time.deltaTime * 2.5f));
+            // 移动途中也避让（12-11 巡检：起点终点都不碰，中途滑过自己城的尖塔顶）
+            if (!pin.HasValue) anchor = Avoid(anchor);
             // 绳上的牌子像钟摆：跟随移动时被带着晃
             var acc = (anchor - prev) / Mathf.Max(1e-3f, Time.deltaTime);
             swingVel += (-swing * 40f - swingVel * 3f) * Time.deltaTime - Vector3.Dot(acc, head.right) * 0.6f * Time.deltaTime;

@@ -32,6 +32,39 @@ namespace PaperSiege
             if (d.level.newAmmo.HasValue) StartCoroutine(NewAmmo(d.level.newAmmo.Value));
             if (!string.IsNullOrEmpty(d.level.mechTip)) StartCoroutine(MechIntro(d.level.mechTip, d.level.mechPiece));
             if (d.level.newAmmo == Ammo.Ice) iceCatapultTip = true;
+            StartCoroutine(EnemyIntro());
+        }
+
+        /// <summary>
+        /// 12-11 PICO 反馈：进游戏过一会儿才看到对方的城。开局等城搭好，敌方帅旗上方落下一支跳动的木箭头；
+        /// 投石机等玩家真的看过敌城（头朝向在 25° 以内停留 0.4 秒）或打出第一发才开始计时；3 秒还没看就挂提示。
+        /// 箭头在玩家看到后再停 2.5 秒收起（第一次打出弹时也收）。
+        /// </summary>
+        IEnumerator EnemyIntro()
+        {
+            if (d.catapult) d.catapult.hold = true;
+            yield return new WaitForSeconds(2.2f);
+            var e = d.arena.enemy;
+            var marker = e && e.king ? TargetMarker.Build(e.king.transform) : null;
+            int shots0 = d.stats.shots;
+            float looked = 0f, t = 0f; bool said = false;
+            while (d.phase == Director.Phase.Battle && t < 12f)
+            {
+                t += Time.deltaTime;
+                if (e && d.head)
+                {
+                    var to = (e.transform.position + Vector3.up * 0.3f) - d.head.transform.position;
+                    bool on = Vector3.Angle(d.head.transform.forward, to) < 25f
+                              || HandInput.Instance && HandInput.Instance.EyeTracked && Vector3.Angle(HandInput.Instance.Gaze.direction, to) < 12f;
+                    looked = on ? looked + Time.deltaTime : 0f;
+                }
+                if (looked > 0.4f || d.stats.shots > shots0) break;
+                if (!said && t > 3f) { said = true; StartCoroutine(Say("敌城在对面\n看箭头", () => looked > 0.4f || d.stats.shots > shots0, 9f)); }
+                yield return null;
+            }
+            if (d.catapult) d.catapult.hold = false;
+            for (float k = 0; k < 2.5f && d.stats.shots == shots0; k += Time.deltaTime) yield return null;
+            if (marker) marker.Close();
         }
         bool iceCatapultTip;
 
@@ -50,8 +83,12 @@ namespace PaperSiege
             var mt = HintTag.Build(d.head.transform);
             // 木牌挂在机关上方：敌城那么远，木牌要放大才看得清 —— 改挂到玩家和机关连线上、离眼睛 0.9 米处，正好叠在机关上方
             var head = d.head.transform.position;
-            var dir = (bb.center + Vector3.up * bb.extents.y + Vector3.up * 0.35f - head).normalized;
-            mt.pin = head + dir * 0.9f;
+            // 12-11：原来按“机关上方 35 厘米”挂，木牌离眼睛近、自己有 20 厘米高，往下一垂就把整座敌城盖住了
+            // → 牌子下沿对齐敌城最高处的视线再高 3 厘米，城和机关都露出来
+            float topY = bb.max.y;
+            foreach (var m in e.blocks) if (m && !m.Dead) topY = Mathf.Max(topY, m.WorldBounds.max.y);
+            var dir = (new Vector3(bb.center.x, topY, bb.center.z) - head).normalized;
+            mt.pin = head + dir * 0.9f + Vector3.up * 0.24f;
             mt.Show(zh);
             for (float t = 0; t < 12f && d.phase == Director.Phase.Battle; t += Time.deltaTime)
             {
@@ -63,6 +100,16 @@ namespace PaperSiege
             mt.Show("");
             yield return new WaitForSeconds(0.6f);
             if (mt) Destroy(mt.gameObject);
+        }
+
+        void OnEnable() => Projectile.OwnCastleHit += OnOwn;
+        void OnDisable() => Projectile.OwnCastleHit -= OnOwn;
+        void OnOwn()
+        {
+            // 12-11：打到自己的城（只提示一次）
+            if (Progress.Seen("own") || !d || d.phase != Director.Phase.Battle) return;
+            Progress.MarkSeen("own");
+            StartCoroutine(Say("那是你的城\n往对面打", () => false, 4f));
         }
 
         void OnDestroy()

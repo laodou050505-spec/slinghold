@@ -38,6 +38,7 @@ Material:
     m_Ints: []
     m_Floats:
     - _AOStrength: 0.75
+    - _Aim: 0
     - _Ambient: 1.1
     - _BrushStrength: 0.55
     - _Char: 0
@@ -54,6 +55,7 @@ Material:
     - _PaintCover: 0
     - _Softness: 0.32
     - _Spec: 0.12
+    - _Sway: 0
     - _Terminator: 0.42
     m_Colors:
     - _BareTint: {r: 1, g: 1, b: 1, a: 1}

@@ -18,6 +18,7 @@ Shader "PaperSiege/Sky"
         _Swirl ("敌城上空的云打转", Range(0, 1)) = 0
         _SwirlDir ("打转中心方向", Vector) = (0, 0.3, 1, 0)
         _Fade ("整体透明度", Range(0, 1)) = 1
+        [NoScaleOffset] _CloudTex ("手绘云全景（沉浸模式）R轮廓 G明暗 B编号", 2D) = "black" {}
         [Header(Lid mask)]
         _LidCenter ("开口中心（世界，天花板高度）", Vector) = (0, 2.5, 1.6, 0)
         _LidRight ("开口横向（单位向量）", Vector) = (1, 0, 0, 0)
@@ -43,6 +44,8 @@ Shader "PaperSiege/Sky"
                 float4 _SunDir, _SwirlDir, _LidCenter, _LidRight, _LidFwd, _LidHalf;
                 half _SunSize, _CloudCover, _Stars, _Moon, _Swirl, _Fade;
             CBUFFER_END
+            TEXTURE2D(_CloudTex); SAMPLER(sampler_CloudTex);
+            float _SkyImmersive;   // 全局（12-11）：1 = 沉浸模式，整片天空都画（不再只限天花板开口），地平线以下用地平线色垫底
 
             struct A { float4 pos : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct V { float4 pos : SV_POSITION; float3 dir : TEXCOORD0; float3 wp : TEXCOORD1; UNITY_VERTEX_OUTPUT_STEREO };
@@ -71,13 +74,17 @@ Shader "PaperSiege/Sky"
                 // 只在“盒盖开口”里画天空：从眼睛沿视线打到天花板平面，落点在开口矩形里才算天空，其余透明（露出真实房间）
                 float3 eye = _WorldSpaceCameraPos;
                 float3 vd = normalize(i.wp - eye);
-                if (vd.y <= 0.02) discard;
-                float tc = (_LidCenter.y - eye.y) / vd.y;
-                float3 hp = eye + vd * tc - _LidCenter.xyz;
-                float2 lp = float2(dot(hp, _LidRight.xyz), dot(hp, _LidFwd.xyz));
-                float2 edge = _LidHalf.xy - abs(lp);
-                float mask = saturate(min(edge.x, edge.y) / 0.03);   // 边缘 3 cm 柔一下
-                if (mask <= 0) discard;
+                float mask = 1;
+                if (_SkyImmersive < 0.5)
+                {
+                    if (vd.y <= 0.02) discard;
+                    float tc = (_LidCenter.y - eye.y) / vd.y;
+                    float3 hp = eye + vd * tc - _LidCenter.xyz;
+                    float2 lp = float2(dot(hp, _LidRight.xyz), dot(hp, _LidFwd.xyz));
+                    float2 edge = _LidHalf.xy - abs(lp);
+                    mask = saturate(min(edge.x, edge.y) / 0.03);   // 边缘 3 cm 柔一下
+                    if (mask <= 0) discard;
+                }
                 float3 d = normalize(i.dir);
                 float up = saturate(d.y);
                 // 渐变：地平线附近暖，往上过渡到天顶色（曲线偏向地平线）
@@ -96,6 +103,35 @@ Shader "PaperSiege/Sky"
                 float2 sp = d.xz / (d.y + 0.35) * 60;
                 float st = step(0.9965, hash(floor(sp))) * smoothstep(0.5, 0.15, length(frac(sp) - 0.5)) * smoothstep(0.05, 0.3, up);
                 // 云：天空平面上的分层噪声，手绘感 = 边缘偏硬 + 两层颜色（亮面 / 阴面）
+                if (_SkyImmersive > 0.5)
+                {
+                    // 整片天空的星星：格子更密、更小，亮度有大有小（天窗里那种大颗的铺满天就显得又大又少）
+                    float2 s2 = d.xz / (d.y + 0.55) * 95;
+                    float2 ci = floor(s2); float h1 = hash(ci), h2 = hash(ci + 17.3);
+                    float2 off = (float2(h2, hash(ci + 5.1)) - 0.5) * 0.5;
+                    st = step(0.965, h1) * smoothstep(0.16 + 0.14 * h2, 0.04, length(frac(s2) - 0.5 - off)) * (0.35 + 0.65 * h2) * smoothstep(0.03, 0.25, up);
+                    // 沉浸模式：离线画好的手绘云全景（方位 360° × 仰角 0～70°，正中 = 敌城方向），比现算两遍分层噪声好看也更省
+                    float2 ae = float2(atan2(dot(d, _LidRight.xyz), dot(d, _LidFwd.xyz)) / 6.2831853, asin(clamp(d.y, -1, 1)) / 1.2217305);
+                    // 敌城快破时，它上空的云打转
+                    float2 c0 = float2(0, 0.26);
+                    float2 q = (ae - c0) * float2(5.142857, 1);
+                    float rr = length(q);
+                    float aa = _Swirl * (2.2 * exp(-rr * 4.0) + sin(_Time.y * 0.35) * 0.5 * exp(-rr * 5.0));
+                    float ca = cos(aa), sa = sin(aa);
+                    q = float2(q.x * ca - q.y * sa, q.x * sa + q.y * ca);
+                    float2 cuv = q / float2(5.142857, 1) + c0;
+                    cuv.x += _Time.y * 0.0005;
+                    half3 ct = SAMPLE_TEXTURE2D_LOD(_CloudTex, sampler_CloudTex, float2(frac(cuv.x + 0.5) - 0.5 + 1.0, saturate(cuv.y)), 0).rgb;
+                    half keep = saturate((_CloudCover * 1.9 + 0.12 - ct.b) * 8.0);          // 云少的时段只留一部分云
+                    half ca2 = smoothstep(0.35, 0.65, ct.r) * keep * step(cuv.y, 0.995) * smoothstep(0.0, 0.02, d.y);
+                    half3 cc = lerp(_CloudShade.rgb, _CloudColor.rgb, ct.g);
+                    // 靠近地平线的云淡一点，融进天边
+                    cc = lerp(cc, _Horizon.rgb, (1 - smoothstep(0.0, 0.28, up)) * 0.45);
+                    cc *= 0.93;                                                             // 亮面留一点余量，不要一整片死白
+                    cc += _SunColor.rgb * glow * 0.12 * ct.g * (1 - _Moon);
+                    col = lerp(col + st * _Stars * (1 - ca2), cc, ca2 * 0.97);
+                    return half4(col, _Fade);
+                }
                 float2 cp = d.xz / (d.y + 0.18) * 1.6;
                 // 打转：靠近 _SwirlDir 的地方把采样坐标绕中心转
                 float3 sw = normalize(_SwirlDir.xyz);

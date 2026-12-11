@@ -74,18 +74,41 @@ namespace PaperSiege
             tpd.positionInput.action?.Enable(); tpd.rotationInput.action?.Enable(); tpd.trackingStateInput.action?.Enable();
         }
 
+        /// <summary>场景模式改了（设置里切换）：重新开 / 关透视</summary>
+        public static void Reapply() { if (inst) { inst.dimApplied = -1; inst.Apply(); } }
+
         void Apply()
         {
             if (!XRSettings.isDeviceActive) return;
-            ByteDance.PICO.XR.PXR_Manager.EnableVideoSeeThrough = true;
+            bool vst = !Progress.Immersive;   // 12-11：沉浸模式关掉透视，四周是游戏里的天空和草地
+            ByteDance.PICO.XR.PXR_Manager.EnableVideoSeeThrough = vst;
             // EnableVideoSeeThrough 只在值变化时才调底层；从后台切回来时底层已经关了透视，要直接再开一次
-            ByteDance.PICO.XR.PXR_Plugin.Boundary.UPxr_SetSeeThroughBackground(true);
+            ByteDance.PICO.XR.PXR_Plugin.Boundary.UPxr_SetSeeThroughBackground(vst);
             // 12-01 预乘合成：最终 = 游戏颜色 + 房间 × (1 − 透明度)，和 URP 标准透明混合对得上
             // （非预乘时半透明边缘颜色被乘两次透明度发暗，叠加发光的光柱只会把房间压暗）。场景 PXR_Manager 也已勾上，这里切回前台再设一次
             ByteDance.PICO.XR.PXR_Plugin.Render.UPxr_EnablePremultipliedAlpha(true);
             if (!cam) return;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0, 0, 0, 0);
+            cam.backgroundColor = vst ? new Color(0, 0, 0, 0) : new Color(0.78f, 0.80f, 0.82f, 1f);   // 沉浸：不透明（天空球会盖满）
+        }
+
+        // ── 房间调暗（12-11 PICO 反馈：现实环境复杂时看不清各个建筑）：场景模式 1 时，对局中真实房间压暗、降饱和，
+        //    积木城更跳出来；回到菜单 / 结算 / 暂停慢慢恢复。值域 −50～50（系统默认 0），1.2 秒渐变
+        int dimApplied = -1;   // −1 未设，0 正常，1 调暗
+        void UpdateDim()
+        {
+            var d = Director.I;
+            int want = Progress.SceneMode == 1 && d && d.phase == Director.Phase.Battle && !d.paused ? 1 : 0;
+            if (want == dimApplied) return;
+            dimApplied = want;
+            try
+            {
+                ByteDance.PICO.XR.PXR_MixedReality.EnableVideoSeeThroughEffect(true);   // 一直开着，恢复时把数值渐变回 0（直接关会一下子跳回去）
+                ByteDance.PICO.XR.PXR_MixedReality.SetVideoSeeThroughEffect(ByteDance.PICO.XR.PxrLayerEffect.Brightness, want == 1 ? -14f : 0f, 1.2f);
+                ByteDance.PICO.XR.PXR_MixedReality.SetVideoSeeThroughEffect(ByteDance.PICO.XR.PxrLayerEffect.Saturation, want == 1 ? -30f : 0f, 1.2f);
+                Debug.Log("[木垒][房间调暗] " + (want == 1 ? "开" : "关"));
+            }
+            catch (System.Exception e) { Debug.LogWarning("[木垒][房间调暗] 接口失败 " + e.Message); }
         }
 
         bool ReadCenterEye(out Vector3 p, out Quaternion q)
@@ -106,6 +129,7 @@ namespace PaperSiege
         void Update()
         {
             if (!XRSettings.isDeviceActive) return;
+            if (!Progress.Immersive) UpdateDim();
             // 自检：相机一直停在原点（追踪组件没更新它），而底层中心眼已有位姿 → 改为直接同步
             if (!directPose && cam && (poseCheck += Time.unscaledDeltaTime) > 0.5f)
             {

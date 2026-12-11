@@ -37,6 +37,8 @@ namespace PaperSiege
         public float burnRate = 1f;    // 燃烧速度倍数（草垛 3 倍）
         public Mech mech;              // 关卡机关（没有就是普通积木）
         float calm, flash, emberPhase;
+        /// <summary>被弹道虚线瞄准（12-11：瞄准时目标积木描边变粗变亮，真实房间里也看得出瞄着哪一块）。每帧由瞄准方设 1，自己往 0 退</summary>
+        public float aimGlow; float aimShown;
         MaterialPropertyBlock mpb;
         bool hasStateLook;
 
@@ -193,8 +195,10 @@ namespace PaperSiege
             float targetFrost = frozenT > 0f ? 1f : 0f;
             frost = Mathf.MoveTowards(frost, targetFrost, dt * (targetFrost > frost ? 2.5f : 0.5f));   // 结冰 0.4 秒长满，化冰 2 秒退掉
             flash = Mathf.MoveTowards(flash, 0f, dt * 5f);
+            aimShown = Mathf.MoveTowards(aimShown, aimGlow, Time.unscaledDeltaTime * 8f);
+            aimGlow = 0f;
             if (burning) emberPhase += dt;
-            bool need = burn > 0.001f || frost > 0.001f || flash > 0.001f || burning;
+            bool need = burn > 0.001f || frost > 0.001f || flash > 0.001f || burning || aimShown > 0.001f;
             if (!need && !hasStateLook) return;
             mpb ??= new MaterialPropertyBlock();
             mr.GetPropertyBlock(mpb);
@@ -202,6 +206,7 @@ namespace PaperSiege
             mpb.SetFloat("_Ember", burning ? 0.55f + 0.45f * Mathf.PerlinNoise(emberPhase * 3f, slot) : burn * 0.15f);
             mpb.SetFloat("_Frost", frost);
             mpb.SetFloat("_Flash", flash);
+            mpb.SetFloat("_Aim", aimShown);
             mr.SetPropertyBlock(mpb);
             hasStateLook = need;
         }

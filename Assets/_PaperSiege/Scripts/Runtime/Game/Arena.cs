@@ -121,7 +121,26 @@ namespace PaperSiege
         /// <summary>这一局用的是不是系统扫描出来的真桌子</summary>
         public bool usingRealTable { get; private set; }
         VirtualTable vtable;
-        bool tableWanted;
+        bool tableWanted, rockWanted;
+        EnemyRock rock;
+        /// <summary>敌城脚下（真实地面）那一点</summary>
+        public Vector3 EnemyFloorPoint => new Vector3(tableCenter.x, 0, tableCenter.z) + forward * enemyDistance;
+        /// <summary>敌城原点 = 山岩平台顶面</summary>
+        public Vector3 EnemyOrigin => EnemyFloorPoint + Vector3.up * EnemyRock.Top;
+
+        /// <summary>山岩升起 / 沉下（有过程）。返回还要多久</summary>
+        public float ShowRock(bool on, bool animate = true)
+        {
+            rockWanted = on;
+            return rock ? rock.Show(on, animate) : 0f;
+        }
+
+        /// <summary>切换场景模式（标题页上设置里改）：重建外景 / 房间替身 / 桌子 / 盒盖</summary>
+        public void ApplySceneMode()
+        {
+            if (vtable && !tableWanted) { vtable.Dismantle(); vtable = null; }
+            BuildEnv();
+        }
 
         /// <summary>
         /// 虚拟桌立起 / 收起（有真实桌子时什么都不做）。返回桌子还要多久才搭好（秒），调用方据此推迟往桌上放东西。
@@ -131,7 +150,7 @@ namespace PaperSiege
         {
             tableWanted = on;
             if (!on) { if (vtable) vtable.Dismantle(); vtable = null; return 0f; }
-            if (usingRealTable) return 0f;
+            if (usingRealTable && !Progress.Immersive) return 0f;   // 沉浸模式看不到真实桌子 → 真实桌子上也画一张虚拟桌
             if (vtable) return vtable.Remaining;
             vtable = VirtualTable.Build(transform, tableCenter, Quaternion.LookRotation(forward, Vector3.up), tableSize, animate);
             return animate ? VirtualTable.BuildTime : 0f;
@@ -155,12 +174,22 @@ namespace PaperSiege
             table.AddComponent<BoxCollider>().size = new Vector3(tableSize.x, 0.04f, tableSize.y);
             // 看得见的桌子：读到真实桌子就不画；没有就立一张虚拟木桌（编辑器、头显同一张，搭建有过程）。
             // 11-27 用户：封面上不要虚拟桌 → 只在对局时立（ShowTable），这里只处理“已经立着、位置变了”的情况
-            bool keep = vtable && !usingRealTable && (vtable.transform.position - tableCenter).sqrMagnitude < 0.0004f
+            bool needTable = !usingRealTable || Progress.Immersive;
+            bool keep = vtable && needTable && (vtable.transform.position - tableCenter).sqrMagnitude < 0.0004f
                         && Quaternion.Angle(vtable.transform.rotation, rot) < 2f;
             if (!keep && vtable) { vtable.Dismantle(); vtable = null; }
-            if (tableWanted && !usingRealTable && !vtable) vtable = VirtualTable.Build(transform, tableCenter, rot, tableSize);
-            // 编辑器占位房间（墙 / 地板 / 天花板替身，只在编辑器里）
-            if (HandInput.Sim) EditorRoom(rot);
+            if (tableWanted && needTable && !vtable) vtable = VirtualTable.Build(transform, tableCenter, rot, tableSize);
+            // 编辑器占位房间（墙 / 地板 / 天花板替身，只在编辑器里；沉浸模式没有房间）
+            if (HandInput.Sim && !Progress.Immersive) EditorRoom(rot);
+            // 沉浸模式的外景（草地、远山、积木树）
+            if (Progress.Immersive) ImmersiveWorld.Build(env.transform, tableCenter, forward);
+            // 远裁剪面：沉浸模式要看到 55 m 外的远山 + 110 m 的天空球；混合现实保持 30 m（深度精度更好）
+            var cam = head ? head.GetComponent<Camera>() : null;
+            if (cam) cam.farClipPlane = Progress.Immersive ? 160f : 30f;
+            // 敌城山岩（12-11）：敌城搭在岩顶上。平台中心相对敌城原点往右 0.2 m、往玩家 0.15 m（右边留投石机的位置）
+            var rockGoal = EnemyFloorPoint + Vector3.up * EnemyRock.Top + Vector3.Cross(Vector3.up, forward) * 0.2f - forward * 0.15f;
+            rock = EnemyRock.Build(env.transform, rockGoal, rot);
+            if (rockWanted) rock.Show(true, false);
             // 盒盖：盖在玩家和敌城之间那片天花板上（宽 2.4 m、长 = 敌城距离 + 1.2 m）
             if (sky) sky.BuildLid(new Vector3(tableCenter.x, 0, tableCenter.z) + forward * (enemyDistance * 0.5f + 0.2f), forward, ceilingHeight, 2.4f, enemyDistance + 1.2f);
             catapultSpot = new GameObject("CatapultSpot").transform;
@@ -302,8 +331,7 @@ namespace PaperSiege
         {
             if (enemy) enemy.Cleanup();
             var rot = Quaternion.LookRotation(forward, Vector3.up);
-            var ep = new Vector3(tableCenter.x, 0, tableCenter.z) + forward * enemyDistance;
-            enemy = Castle.Build(level.enemy, Side.Enemy, ep, rot, T.enemyUnit, true, transform);
+            enemy = Castle.Build(level.enemy, Side.Enemy, EnemyOrigin, rot, T.enemyUnit, true, transform);
             if (!Castle.InstantBuild) enemy.StartCoroutine(enemy.Assemble(duration));
             enemy.SetKingHP(level.kingHP);
             return enemy;
@@ -317,9 +345,9 @@ namespace PaperSiege
             // 玩家城：正面（城门）朝向玩家
             // 自己的城用低模：一块才 5 cm，在画面里很小，LOD0 的细节看不出来（省掉约 1/3 的三角面）
             mine = Castle.Build(Levels.PlayerCastle(), Side.Player, tableCenter + forward * 0.02f, rot, T.playerUnit, true, transform);
-            // 敌城：在对面地上，正面朝玩家
-            var ep = new Vector3(tableCenter.x, 0, tableCenter.z) + forward * enemyDistance;
-            enemy = Castle.Build(level.enemy, Side.Enemy, ep, rot, T.enemyUnit, true, transform);
+            // 敌城：在对面的山岩顶上（12-11，原来直接放在地上），正面朝玩家
+            ShowRock(true, false);   // 正常从封面进来时山岩已经升好；测试 / 快捷键直接开局时瞬间补上
+            enemy = Castle.Build(level.enemy, Side.Enemy, EnemyOrigin, rot, T.enemyUnit, true, transform);
             // 开局两座城都从下往上一块块落下来搭好（有过程）；测试可以关掉
             if (!Castle.InstantBuild) { enemy.StartCoroutine(enemy.Assemble(2.0f)); mine.StartCoroutine(mine.Assemble(1.2f)); }
             mine.SetKingHP(3);              // 自己的帅旗 3 点耐久（不会被一发打掉）

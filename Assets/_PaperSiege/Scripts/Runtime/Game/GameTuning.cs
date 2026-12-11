@@ -45,7 +45,7 @@ namespace PaperSiege
         [Tooltip("蓄力预警时长（秒）")] public float windup = 1.2f;
         [Tooltip("玩家没弹时：下一发来得更晚（开火间隔倍率）")] public float mercySlow = 1.5f;
         [Tooltip("玩家没弹时：吸住范围加大（米）")] public float mercyCatchRadius = 0.27f;
-        [Tooltip("敌弹弧顶离地最高多少米（不让玩家仰头追弹、不穿过天花板）")] public float enemyApexMax = 2.2f;
+        [Tooltip("敌弹弧顶离地最高多少米（不让玩家仰头追弹、不穿过天花板）")] public float enemyApexMax = 2.35f;   // 12-11：敌城搭上 0.55 m 的山岩后出手点变高，弧顶上限跟着抬一点（仍低于 2.5 m 的天花板）
 
         [Header("补给")]
         public int supplyStart = 3;

@@ -199,6 +199,8 @@ namespace PaperSiege
                 float tilt = Vector3.Angle(king.transform.up, Vector3.up);
                 float above = (king.transform.position.y - transform.position.y) / unit;
                 string why = tilt > 60f ? "被碰歪" : (above < 0.6f && king.homePos.y - transform.position.y > 0.6f * unit) ? "楼塌掉到地上" : null;
+                // 12-11 敌城搭上山岩后：帅旗脚下的楼塌了，它被后背岩脊挡住、斜靠在碎块上停稳（没歪过 60°、也没掉到地上）→ 也算倒
+                if (why == null && king.homePos.y - king.transform.position.y > 2f * unit && king.rb && (king.rb.isKinematic || king.rb.linearVelocity.sqrMagnitude < 0.0025f)) why = "从楼上掉下来";
                 // 教学锁着时：只要被碰歪 / 挪了位就立回去。11-26：原来也要歪过 60° 才立，斜靠在城墙上（不到 60°）就一直不立，
                 // 还压着教学要补的缺口 → 补不上、教学卡死
                 if (kingLocked && !Assembling && why == null && (tilt > 15f || Vector3.Distance(king.transform.position, king.homePos) > 0.5f * unit)) why = "教学中被碰歪";

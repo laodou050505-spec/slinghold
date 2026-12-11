@@ -116,10 +116,13 @@ namespace PaperSiege
 
         public void Begin(LevelDef lv, Castle tgt, AmmoStore ammo)
         {
-            level = lv; target = tgt; playerAmmo = ammo; active = true; shotIndex = 0;
+            level = lv; target = tgt; playerAmmo = ammo; active = true; shotIndex = 0; hold = false;
             timer = Random.Range(lv.fireEvery.x, lv.fireEvery.y) + 2f;   // 开局多给 2 秒
             windT = -1f;
         }
+
+        /// <summary>12-11：开局玩家还没看到敌城前不开火（计时不走）</summary>
+        public bool hold;
 
         public void Stop() { active = false; windT = -1f; telegraph.Hide(); arm.localRotation = Quaternion.Euler(armRest, 0, 0); }
 
@@ -166,7 +169,7 @@ namespace PaperSiege
             if (!active && windT < 0f) return;   // 停火时只处理教学指定的那一发
             if (windT < 0f)
             {
-                timer -= Time.deltaTime;
+                if (!hold) timer -= Time.deltaTime;
                 if (timer <= 0f) StartWindup();
                 arm.localRotation = Quaternion.Slerp(arm.localRotation, Quaternion.Euler(armRest, 0, 0), Time.deltaTime * 3f);
                 return;
@@ -182,9 +185,12 @@ namespace PaperSiege
         }
 
         /// <summary>教学用：指定打哪、飞多久、什么弹（照样先蓄力 + 预告弧线）</summary>
+        /// <summary>下一发只许砸这一块（教学演示用，发出后清空）</summary>
+        public Block onlyHit;
+
         public void FireAt(Vector3 aim, float flight, Ammo a)
         {
-            if (windT >= 0f) return;
+            if (windT >= 0f) { onlyHit = null; return; }   // 正在蓄力：拒收这次指令，演示目标也别留给下一发
             windT = 0f;
             nextAmmo = a;
             releasePt = ReleasePoint();
@@ -254,7 +260,8 @@ namespace PaperSiege
             telegraph.Hide();
             if (glowMat) glowMat.color = new Color(0.55f, 0.38f, 0.24f);
             arm.localRotation = Quaternion.Euler(armThrow, 0, 0);
-            Projectile.Spawn(nextAmmo, Side.Enemy, releasePt, aimVel);
+            var shot = Projectile.Spawn(nextAmmo, Side.Enemy, releasePt, aimVel);
+            if (onlyHit) { shot.OnlyHit(onlyHit); onlyHit = null; }
             Sfx.Throw(releasePt);
             if (level != null) timer = Random.Range(level.fireEvery.x, level.fireEvery.y) * (flightScale != null ? flightScale() : 1f);   // 玩家没弹时间隔拉长
         }

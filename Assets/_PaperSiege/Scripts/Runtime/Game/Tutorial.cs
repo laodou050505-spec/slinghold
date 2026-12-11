@@ -48,6 +48,12 @@ namespace PaperSiege
             done = true;
         }
 
+        void OnEnable() => Projectile.OwnCastleHit += OnOwn;
+        void OnDisable() => Projectile.OwnCastleHit -= OnOwn;
+        bool ownSaid;
+        /// <summary>12-11：教学里朝自己的城打了 —— 当场纠正（教学里每次都提醒，教完才算“提示过”）</summary>
+        void OnOwn() { if (step >= 3 && step <= 4) ownSaid = true; }
+
         void OnDestroy()
         {
             if (d) d.PhaseChanged -= OnPhase;
@@ -90,17 +96,44 @@ namespace PaperSiege
             Ghost(LoopGrab());
             yield return new WaitUntil(() => d.sling.Drawing);
 
-            // 3) 拉开
+            // 3) 拉开（12-11：从这一步起敌方帅旗上方挂一支跳动的木箭头，告诉玩家靶子在对面）
+            var marker = d.arena.enemy && d.arena.enemy.king ? TargetMarker.Build(d.arena.enemy.king.transform) : null;
             step = 3; Lesson("往右肩\n斜着拉开", GestureCard.Kind.Draw, 1);
             Ghost(LoopPull());
             yield return new WaitUntil(() => d.sling.Drawing && d.sling.pull01 > 0.45f);
 
-            // 4) 松手
-            step = 4; Lesson("瞄准对面\n松手！", GestureCard.Kind.Draw, 1);
+            // 4) 松手：要打到对面才算（12-11 PICO 反馈：新玩家对着自己的城打了好几炮）
+            //    拉着的时候弹道落点在自己城上 → 木牌当场改成“那是你的城”；松手后没打到敌城 → “往对面打” 再来一次
+            step = 4; Lesson("瞄准箭头\n松手！", GestureCard.Kind.Draw, 1);
             Ghost(null);
-            int shots = d.stats.shots;
-            yield return new WaitUntil(() => d.stats.shots > shots);
-            yield return new WaitForSeconds(2.0f);
+            Vector3? landAt = null; Block landBlock = null;
+            System.Action<Ammo, Vector3, Block, Side> onImpact = (a, p, b, s) => { if (s == Side.Player && !landAt.HasValue) { landAt = p; landBlock = b; } };
+            Projectile.Impacted += onImpact;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                int shots = d.stats.shots;
+                landAt = null; landBlock = null; ownSaid = false;
+                bool warnedAim = false;
+                while (d.stats.shots <= shots)
+                {
+                    var aimB = d.sling.AimingAt;
+                    bool aimOwn = d.sling.Drawing && aimB && aimB.castle == d.arena.mine;
+                    if (aimOwn && !warnedAim) { warnedAim = true; tag.Show("瞄着的是\n你自己的城"); }
+                    else if (!aimOwn && warnedAim && d.sling.Drawing) { warnedAim = false; tag.Show("瞄准箭头\n松手！"); }
+                    yield return null;
+                }
+                for (float t = 0; t < 3f && !landAt.HasValue; t += Time.deltaTime) yield return null;
+                var e = d.arena.enemy;
+                bool hitEnemy = landBlock && landBlock.castle == e
+                                || landAt.HasValue && e && Vector3.Distance(new Vector3(landAt.Value.x, 0, landAt.Value.z), new Vector3(e.transform.position.x, 0, e.transform.position.z)) < 1.0f;
+                if (hitEnemy) { tag.Show("打中了！"); yield return new WaitForSeconds(1.6f); break; }
+                tag.Show(ownSaid ? "那是你的城\n往对面打" : "再往对面一点\n瞄准箭头");
+                yield return new WaitForSeconds(2.2f);
+                Lesson("瞄准箭头\n松手！", GestureCard.Kind.Draw, 1);
+            }
+            Projectile.Impacted -= onImpact;
+            Progress.MarkSeen("own");
+            if (marker) marker.Close();
 
             // 5) 换弹：弹盒里放两颗火丸，右手捏那一格换上
             step = 5;
@@ -198,11 +231,15 @@ namespace PaperSiege
             var mine = d.arena.mine;
             var target = mine.blocks.Find(b => b.name == "W_Battlement" && !b.Dead);
             int slot = target ? target.slot : 0;
-            // 敌弹打过来、把它打碎
+            // 敌弹打过来、把它打碎（只砸这一块：敌城在山岩上，弧线陡，会先擦到后排把方块撞进缺口）
+            d.catapult.onlyHit = target;
             d.catapult.FireAt(target ? target.WorldBounds.center : GateTop(), 2.0f, Ammo.Stone);
             yield return new WaitForSeconds(2.0f + GameTuning.I.windup);
             if (target && !target.Dead) target.Shatter();
             yield return new WaitForSeconds(0.8f);
+            // 按真正空出来的格子教（物理万一把别的块撞歪了，示范手也不会指到被占的位置）
+            if (!mine.SlotEmpty(slot))
+                for (int i = 0; i < mine.layout.items.Count; i++) if (mine.SlotEmpty(i)) { slot = i; break; }
             int rep0 = d.stats.repaired;
             Lesson("城墙破了\n拿积木补上", GestureCard.Kind.Repair, 5);
             Ghost(LoopRepair(slot));

@@ -34,6 +34,8 @@ Shader "PaperSiege/Block"
         _Ember ("余烬", Range(0, 1)) = 0
         _Frost ("冰冻", Range(0, 1)) = 0
         _Flash ("受击闪白", Range(0, 1)) = 0
+        _Aim ("被瞄准（描边变粗变暖白）", Range(0, 1)) = 0
+        _Sway ("随风摆动（米，沉浸场景的树 / 草；权重在顶点色 A）", Range(0, 0.2)) = 0
     }
 
     HLSLINCLUDE
@@ -52,8 +54,27 @@ Shader "PaperSiege/Block"
         half4 _ShadowTint;
         half _Terminator, _Softness, _Ambient, _Spec;
         half _OutlineWidth, _OutlineDarken, _OutlineSat, _OutlineMaxWorld, _LineStrength;
-        half _Char, _Ember, _Frost, _Flash;
+        half _Char, _Ember, _Frost, _Flash, _Aim, _Sway;
     CBUFFER_END
+
+    // 沉浸场景（12-11）：远处融进地平线色。用全局参数、在顶点里算，不用 Unity 自带的雾（不多一倍着色器变体，打包也不会被剥离）。
+    // _PSHaze.rgb = 地平线色，a = 最浓多少（混合现实时为 0 = 没有）；_PSHazeRange = 起点、1/(终点−起点)
+    half4 _PSHaze; float4 _PSHazeRange;
+    half HazeK(float3 wp)
+    {
+        half k = saturate((distance(wp, _WorldSpaceCameraPos) - _PSHazeRange.x) * _PSHazeRange.y);
+        return k * _PSHaze.a;
+    }
+    // 风：一阵一阵从左往右吹过去；w = 顶点色 A（根部 0、顶上 1）
+    float3 Sway(float3 wp, half w)
+    {
+        if (_Sway <= 0) return wp;
+        float t = _Time.y;
+        float gust = 0.55 + 0.45 * sin(t * 0.5 + wp.x * 0.12);
+        float s = sin(t * 1.7 + wp.x * 0.9 + wp.z * 0.7) * 0.7 + sin(t * 3.1 + wp.x * 2.3) * 0.3;
+        wp.xz += float2(1.0, 0.35) * (s * 0.6 + 0.4) * gust * _Sway * w;
+        return wp;
+    }
 
     // 不受光的本色：漆色 × 笔触 / 裸木，乘 AO，再叠状态（烧焦、冰冻）
     half3 BaseColor(float2 uv, out half4 m)
@@ -110,9 +131,8 @@ Shader "PaperSiege/Block"
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
-            #pragma multi_compile_fog
 
-            struct A { float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct A { float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; half4 vc : COLOR; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct V
             {
                 float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 wp : TEXCOORD1;
@@ -124,11 +144,11 @@ Shader "PaperSiege/Block"
             {
                 V o = (V)0;
                 UNITY_SETUP_INSTANCE_ID(a); UNITY_TRANSFER_INSTANCE_ID(a, o); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                VertexPositionInputs p = GetVertexPositionInputs(a.pos.xyz);
+                float3 wpos = Sway(TransformObjectToWorld(a.pos.xyz), a.vc.a);
                 VertexNormalInputs nn = GetVertexNormalInputs(a.n, a.t);
-                o.pos = p.positionCS; o.wp = p.positionWS; o.uv = a.uv;
+                o.pos = TransformWorldToHClip(wpos); o.wp = wpos; o.uv = a.uv;
                 o.n = nn.normalWS; o.t = half4(nn.tangentWS, a.t.w * GetOddNegativeScale());
-                o.fog = ComputeFogFactor(p.positionCS.z);
+                o.fog = HazeK(wpos);
                 return o;
             }
 
@@ -191,7 +211,7 @@ Shader "PaperSiege/Block"
                 // 棱线：画在受光之后，和外轮廓描边是同一种颜色（不受光照影响，像墨线）
                 col = lerp(col, LineColor(base), lineK);
                 col = lerp(col, half3(1, 0.97, 0.9), _Flash * 0.6h);
-                col = MixFog(col, i.fog);
+                col = lerp(col, _PSHaze.rgb, i.fog);
                 return half4(col, 1);
             }
             ENDHLSL
@@ -208,9 +228,8 @@ Shader "PaperSiege/Block"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
-            #pragma multi_compile_fog
 
-            struct A { float4 pos : POSITION; float3 n : NORMAL; float3 sn : TEXCOORD3; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct A { float4 pos : POSITION; float3 n : NORMAL; half4 vc : COLOR; float3 sn : TEXCOORD3; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct V { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; half fog : TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID UNITY_VERTEX_OUTPUT_STEREO };
 
             V vert(A a)
@@ -218,7 +237,7 @@ Shader "PaperSiege/Block"
                 V o = (V)0;
                 UNITY_SETUP_INSTANCE_ID(a); UNITY_TRANSFER_INSTANCE_ID(a, o); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 float3 sn = dot(a.sn, a.sn) > 0.01 ? a.sn : a.n;   // 没有平滑法线时退回普通法线
-                float3 wp = TransformObjectToWorld(a.pos.xyz);
+                float3 wp = Sway(TransformObjectToWorld(a.pos.xyz), a.vc.a);
                 float3 wn = normalize(TransformObjectToWorldNormal(sn));
                 float4 cp = TransformWorldToHClip(wp);
                 // 屏幕空间方向
@@ -227,9 +246,11 @@ Shader "PaperSiege/Block"
                 // 这个深度上一个像素对应多少米；描边宽度不超过 _OutlineMaxWorld
                 float pxToWorld = 2.0 * cp.w / (_ScreenParams.y * abs(UNITY_MATRIX_P[1][1]));
                 float wpx = min(_OutlineWidth, _OutlineMaxWorld / max(1e-7, pxToWorld));
+                // 12-11 被瞄准：描边加粗到 3.5 像素（世界宽度上限放宽到 6 mm），远处 3 米外的一块也看得清
+                wpx = lerp(wpx, min(3.5, 0.006 / max(1e-7, pxToWorld)), _Aim);
                 cp.xy += dir * (wpx * 2.0 / _ScreenParams.xy) * cp.w;
                 o.pos = cp; o.uv = a.uv;
-                o.fog = ComputeFogFactor(cp.z);
+                o.fog = HazeK(wp);
                 return o;
             }
 
@@ -237,7 +258,8 @@ Shader "PaperSiege/Block"
             {
                 UNITY_SETUP_INSTANCE_ID(i); UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 half4 m; half3 c = LineColor(BaseColor(i.uv, m));
-                c = MixFog(c, i.fog);
+                c = lerp(c, half3(1.0, 0.86, 0.55), _Aim);   // 被瞄准：暖白色的线
+                c = lerp(c, _PSHaze.rgb, i.fog);
                 return half4(c, 1);
             }
             ENDHLSL

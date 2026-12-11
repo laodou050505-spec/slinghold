@@ -88,12 +88,30 @@ namespace PaperSiege
         public void Show(bool on) => gameObject.SetActive(on);
 
         /// <summary>放在桌上：自己城的左前方（和右边的补给盘对称），朝向玩家。固定的实物，永远不挡视线</summary>
+        Transform riser;
         public void PlaceOnTable(Arena a)
         {
             var right = Vector3.Cross(Vector3.up, a.forward);
             transform.localScale = Vector3.one;
-            transform.SetPositionAndRotation(a.tableCenter - right * 0.3f - a.forward * 0.16f, Quaternion.LookRotation(a.forward, Vector3.up));
+            // 12-11：放在 10 cm 高的小木架上，挪到桌子靠玩家那一边（原来右 −0.30 / 前 −0.16 平放在桌面，离眼睛约 0.77 m，手要贴着桌面去捏）
+            var onTable = a.tableCenter - right * 0.25f - a.forward * 0.235f;
+            transform.SetPositionAndRotation(onTable + Vector3.up * Riser.Height, Quaternion.LookRotation(a.forward, Vector3.up));
+            if (!riser) riser = Riser.Build(transform, "AmmoRiser", onTable, transform.rotation, 0.19f, 0.07f);
+            riser.SetPositionAndRotation(onTable, transform.rotation);
             gameObject.SetActive(true);
+        }
+
+        /// <summary>眼睛看着哪一格（12-11：看着它、在空中任意处捏一下就能换弹，够不着也能用）；视线和格子方向夹角 ≤ maxDeg</summary>
+        public Ammo? GazePick(Ray gaze, float maxDeg = 5f)
+        {
+            if (!gameObject.activeInHierarchy) return null;
+            Ammo? best = null; float bd = maxDeg;
+            for (int i = 0; i < 5; i++)
+            {
+                float ang = Vector3.Angle(gaze.direction, SlotPos((Ammo)i) - gaze.origin);
+                if (ang < bd) { bd = ang; best = (Ammo)i; }
+            }
+            return best;
         }
 
         /// <summary>选中的那格轻轻抬起</summary>

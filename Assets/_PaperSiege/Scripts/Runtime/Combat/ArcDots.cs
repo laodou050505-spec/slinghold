@@ -47,6 +47,9 @@ namespace PaperSiege
             Hide();
         }
 
+        /// <summary>最近一次 Show 的落点积木（null = 落在地上 / 桌上 / 没打到积木）</summary>
+        public Block LandBlock { get; private set; }
+
         public void Hide()
         {
             foreach (var b in beads) b.gameObject.SetActive(false);
@@ -57,6 +60,7 @@ namespace PaperSiege
         public Vector3 Show(Vector3 p, Vector3 v, float radius, float maxT = 2.6f)
         {
             var land = Ballistics.Predict(p, v, radius, path, maxT);
+            LandBlock = Ballistics.LastHit ? Ballistics.LastHit.GetComponent<Block>() : null;
             if (path.Count < 2) { Hide(); return land; }   // 保护：路径只有起点时不画
             // 沿路径等距放珠子（珠子缓慢往前流动，看得出方向）
             float total = 0;

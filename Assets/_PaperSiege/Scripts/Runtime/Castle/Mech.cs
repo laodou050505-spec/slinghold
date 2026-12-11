@@ -87,7 +87,7 @@ namespace PaperSiege
                         var bb = block.WorldBounds;
                         bool over = p.x > bb.min.x - 0.3f * U && p.x < bb.max.x + 0.3f * U && p.z > bb.min.z - 0.3f * U && p.z < bb.max.z + 0.3f * U;
                         // 冰丸的冰冻半径 1.5 格：落在池边 1 格以内（池前的地上）也能把水面冻上
-                        if (hit == block || (over && p.y < bb.max.y + 2.0f * U) || Near(p, 1.0f)) StartCoroutine(IceOver());
+                        if (hit == block || (over && p.y < bb.max.y + 2.0f * U) || Near(p, 1.5f)) StartCoroutine(IceOver());   // 12-11：按注释改回 1.5 格（低平弹道擦着池前沿落下时也算）
                     }
                     break;
                 case Kind.Bell:
@@ -197,12 +197,16 @@ namespace PaperSiege
             var axis = Vector3.Cross(Vector3.up, block.castle.transform.forward);
             yield return new WaitForSeconds(0.35f);
             foreach (var b in on) { if (b && !b.isKing) b.Wake(); }
+            // 12-11 查出：楼脚要拖着整栋楼滑，原来 1.3 m/s² 正好卡在冰面摩擦的临界（0.03 × g × 楼重 / 楼脚重 ≈ 1.2），常常只蹭动几毫米 →
+            // 先给楼脚一个往下坡的初速度（像冰面一鼓把它顶出去），再用 3 m/s² 一直推
             // 帅旗平时不会被物理叫醒（规则：弹只扣耐久、推不倒）—— 但它脚下的楼滑走了，它得跟着掉下来：楼一离开原位就放开帅旗
             var kingB = block.castle.king;
             if (kingB && on.Contains(kingB)) block.castle.StartCoroutine(ReleaseKingWhenBaseMoves(kingB, on));
             // 冰面往一边鼓起 6°（1.2 秒）：贴着冰面的楼脚像站在斜冰上一样一直往下坡滑（持续加速度、不许停稳冻结），上面整栋跟着倒
             var legs = on.FindAll(x => x && !x.isKing && x.WorldBounds.min.y < bb.max.y + 0.3f * U);
             if (Application.isEditor) Debug.Log($"[冰池逻辑] 楼脚 {legs.Count} 块");
+            var kick = Vector3.Cross(axis, Vector3.up).normalized;
+            foreach (var l in legs) if (l && !l.Dead && l.rb) { if (l.rb.isKinematic) l.Wake(); l.rb.AddForce(kick * 0.35f, ForceMode.VelocityChange); }
             for (float t = 0; t < 1.2f; t += Time.deltaTime)
             {
                 var q = Quaternion.AngleAxis(6f * Mathf.SmoothStep(0, 1, Mathf.Clamp01(t)), axis) * r0;
@@ -212,7 +216,7 @@ namespace PaperSiege
                 {
                     if (!l || l.Dead || !l.rb) continue;
                     if (l.rb.isKinematic) l.Wake();
-                    l.rb.AddForce(downhill * 1.3f, ForceMode.Acceleration);
+                    l.rb.AddForce(downhill * 3.0f, ForceMode.Acceleration);
                 }
                 yield return null;
             }

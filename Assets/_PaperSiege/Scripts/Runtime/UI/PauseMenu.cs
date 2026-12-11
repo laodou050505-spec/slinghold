@@ -36,6 +36,18 @@ namespace PaperSiege
             pauseTag.drop = 0;
         }
 
+        Transform stand;
+        void StandPiece(BlockLibrary lib, Material mat, Vector3 basePos, Vector3 size, Quaternion rot)
+        {
+            var g = new GameObject("W_Pillar"); g.transform.SetParent(stand, false);
+            g.transform.SetPositionAndRotation(basePos, rot);
+            var def = BlockLibrary.Def("W_Pillar"); var m = lib ? lib.Meshes("W_Pillar") : null;
+            if (def == null || m == null || !m.lod1 || !mat) return;
+            g.AddComponent<MeshFilter>().sharedMesh = m.lod1; g.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            var s = def.size * BlockLibrary.G;
+            g.transform.localScale = new Vector3(size.x / s.x, size.y / s.y, size.z / s.z);
+        }
+
         void PlaceTag()
         {
             var a = d.arena;
@@ -43,6 +55,17 @@ namespace PaperSiege
             // 自己城左上方：桌心往左 27 cm、往近 5 cm，木签中心约在桌面上 22 cm（眼下 38 cm 左右）
             var tagCenter = a.tableCenter - r * 0.27f - f * 0.05f + Vector3.up * 0.22f;
             var knot = new Vector3(tagCenter.x, a.ceilingHeight, tagCenter.z);
+            // 12-11 沉浸模式没有天花板：改挂在桌上一根小木杆伸出的横臂上（绳子不再伸进天空里）
+            if (stand) Destroy(stand.gameObject);
+            if (Progress.Immersive)
+            {
+                knot = tagCenter + Vector3.up * 0.2f;
+                stand = new GameObject("PauseStand").transform;
+                var lib = BlockLibrary.I; var mat = lib ? lib.Paint(Paint.Bare) : null;
+                var postBase = new Vector3(knot.x, a.tableCenter.y, knot.z) - r * 0.06f;
+                StandPiece(lib, mat, postBase, new Vector3(0.016f, knot.y + 0.02f - a.tableCenter.y, 0.016f), Quaternion.identity);
+                StandPiece(lib, mat, new Vector3(postBase.x, knot.y + 0.004f, postBase.z) + r * 0.03f - Vector3.up * 0.008f, new Vector3(0.075f, 0.014f, 0.014f), Quaternion.LookRotation(f));
+            }
             tagRoot.position = knot;
             var look = tagCenter - d.head.transform.position; look.y = 0;
             tagRoot.rotation = Quaternion.LookRotation(look.sqrMagnitude > 1e-4f ? look : f, Vector3.up);
@@ -59,6 +82,7 @@ namespace PaperSiege
             {
                 tagShown = want;
                 if (want) PlaceTag();
+                if (stand) stand.gameObject.SetActive(want);   // 沉浸模式的小木杆跟着木签收放
                 StopCoroutine(nameof(TagDrop));
                 StartCoroutine(TagDrop(want));
             }
@@ -414,7 +438,7 @@ namespace PaperSiege
                     // 一道有缺口的小墙（左右两块赭黄 / 灰青积木）+ 补给盘里那种奶白积木
                     wallL = Cube(props, Paint.Ochre, 0.012f, "WallL"); wallL.localPosition = P0(0.004f, -0.056f);
                     wallR = Cube(props, Paint.Teal, 0.012f, "WallR"); wallR.localPosition = P0(0.0285f, -0.056f);
-                    block = Cube(props, Paint.Cream, 0.0115f, "Patch");
+                    block = Cube(props, Paint.Cream, 0.0115f, "CardPatch");   // 别叫 Patch：教学示范手按名字找补给盘里的积木
                     break;
                 default:
                     block = Cube(props, Paint.Bare, 0.012f, "Burning");
