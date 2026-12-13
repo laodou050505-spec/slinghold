@@ -724,6 +724,7 @@ namespace PaperSiege
             Fx.FwSmoke = Color.Lerp(L(A.cloudShade, B.cloudShade), L(A.cloud, B.cloud), 0.3f) * (1 - dim * 0.4f);
             Fx.FwDay = F(A.stars, B.stars) < 0.3f;
             SkyLantern.Night = Mathf.Clamp01(F(A.stars, B.stars) * 1.2f + sinkK * 0.25f);   // 孔明灯：入夜发暖光，白天是纸色
+            Shader.SetGlobalFloat("_PSSignNight", SkyLantern.Night * 0.9f);   // 12-13 木牌夜里被灯笼照亮（PSBlock 的 _SignLit），字才认得清
             // 烟花照亮天空（PSSky）：炸点方向一圈光，0.3 秒衰减
             {
                 float ft2 = Time.time - flashAt;

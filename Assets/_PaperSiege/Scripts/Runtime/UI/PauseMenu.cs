@@ -136,6 +136,7 @@ namespace PaperSiege
 
         void CloseNow()
         {
+            StopOpening();
             if (resume != null) { StopCoroutine(resume); resume = null; }
             if (board) Destroy(board);
             board = null;
@@ -226,8 +227,13 @@ namespace PaperSiege
                 foreach (var t in sceneTags) { t.drop = 1; t.Hold(false); }
                 foreach (var c in cards) c.drop = 1;
             }
-            else StartCoroutine(OpenBoard());
+            else opening = StartCoroutine(OpenBoard());
         }
+
+        // 12-13 回归查出：暂停板还在展开（手势小木牌一块块落下）时按场景木签 / 继续，板被销毁重建，展开动画还在遍历旧列表 → 抛异常。
+        // 销毁 / 收起暂停板之前先停掉展开动画
+        Coroutine opening;
+        void StopOpening() { if (opening != null) { StopCoroutine(opening); opening = null; } }
 
         readonly List<HangTag> sceneTags = new();
         LineRenderer sceneCord;
@@ -264,12 +270,22 @@ namespace PaperSiege
             foreach (var t in btns) t.Hold(true);
             foreach (var t in sceneTags) t.Hold(true);
             yield return ViewFade.To(1f, 0.35f);
-            Progress.SceneMode = mode;
-            d.arena.ApplySceneMode(true);
-            MRRig.Reapply();
-            if (board) Destroy(board);
-            board = null;
-            if (d.paused && d.phase == Director.Phase.Battle) BuildBoard(true);
+            // 12-13：中途出任何错也一定撤幕布、解锁按钮（原来一抛异常就停在全黑、按钮全锁住 = “卡住”）
+            try
+            {
+                Progress.SceneMode = mode;
+                d.arena.ApplySceneMode(true);
+                MRRig.Reapply();
+            }
+            catch (System.Exception e) { Debug.LogException(e); }
+            try
+            {
+                StopOpening();
+                if (board) Destroy(board);
+                board = null;
+                if (d.paused && d.phase == Director.Phase.Battle) BuildBoard(true);
+            }
+            catch (System.Exception e) { Debug.LogException(e); }
             yield return null;
             yield return ViewFade.To(0f, 0.5f);
             switching = false;
@@ -350,6 +366,7 @@ namespace PaperSiege
 
         IEnumerator CloseBoard()
         {
+            StopOpening();
             if (!board) yield break;
             foreach (var t in btns) t.Hold(true);
             foreach (var t in sceneTags) t.Hold(true);

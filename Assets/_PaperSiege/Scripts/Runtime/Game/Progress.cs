@@ -40,7 +40,9 @@ namespace PaperSiege
         /// 2 = 沉浸天空（关掉透视，四周是天空、草地、远山和积木树）
         /// </summary>
         public static int SceneMode { get => Mathf.Clamp(PlayerPrefs.GetInt("ps_scene", 1), 0, 2); set { PlayerPrefs.SetInt("ps_scene", Mathf.Clamp(value, 0, 2)); PlayerPrefs.Save(); } }
-        public static bool Immersive => SceneMode == 2;
+        /// <summary>12-13 检查安全边界时临时看一眼真实房间（不存档）：期间沉浸模式按真实房间处理</summary>
+        public static bool PeekRoom;
+        public static bool Immersive => SceneMode == 2 && !PeekRoom;
 
         public static bool Cleared { get => PlayerPrefs.GetInt("ps_cleared", 0) == 1; set { PlayerPrefs.SetInt("ps_cleared", value ? 1 : 0); PlayerPrefs.Save(); } }
         public static int TotalStars { get { int n = 0; for (int i = 0; i < Levels.Count; i++) n += Stars(i); return n; } }

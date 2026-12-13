@@ -11,6 +11,7 @@ namespace PaperSiege
         static GameObject quad;
         static Material mat;
         public static float Alpha { get; private set; }
+        static float lastTick;   // 最近一次有淡入淡出在推进的真实时间
 
         /// <summary>淡到 target（0 = 全开，1 = 全遮），用 seconds 秒；在协程里 yield return</summary>
         public static IEnumerator To(float target, float seconds)
@@ -20,9 +21,21 @@ namespace PaperSiege
             for (float t = 0; t < 1f; t += Time.unscaledDeltaTime / Mathf.Max(0.01f, seconds))
             {
                 Set(Mathf.Lerp(from, target, Mathf.SmoothStep(0, 1, t)));
+                lastTick = Time.unscaledTime;
                 yield return null;
             }
             Set(target);
+            lastTick = Time.unscaledTime;
+        }
+
+        // 12-13 看门狗：淡入淡出的协程被别的流程打断（例如换场景途中被直接切关 / 回标题），幕布超过 0.6 秒没人推就自己撤掉，绝不停在全黑
+        class Watchdog : MonoBehaviour
+        {
+            void Update()
+            {
+                if (Alpha <= 0.001f || Time.unscaledTime - lastTick < 0.6f) return;
+                Set(Mathf.Max(0f, Alpha - Time.unscaledDeltaTime / 0.5f));
+            }
         }
 
         static void Set(float a)
@@ -40,6 +53,7 @@ namespace PaperSiege
             if (quad) Object.Destroy(quad);
             quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
             quad.name = "ViewFade";
+            quad.AddComponent<Watchdog>();
             Object.Destroy(quad.GetComponent<Collider>());
             if (cam) quad.transform.SetParent(cam, false);
             quad.transform.localPosition = new Vector3(0, 0, 0.12f);

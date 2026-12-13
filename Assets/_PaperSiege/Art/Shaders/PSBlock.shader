@@ -22,6 +22,7 @@ Shader "PaperSiege/Block"
         _Terminator ("明暗交界位置", Range(0, 1)) = 0.42
         _Softness ("明暗交界柔和度", Range(0.01, 1)) = 0.32
         _Ambient ("环境光强度", Range(0, 2)) = 1.1
+        _SignLit ("木牌：夜里被灯笼照亮（0 = 普通积木）", Range(0, 1)) = 0
         _Spec ("漆面微高光", Range(0, 1)) = 0.12
         [Header(Outline)]
         _OutlineWidth ("描边宽度（像素）", Range(0, 4)) = 1.3
@@ -55,7 +56,11 @@ Shader "PaperSiege/Block"
         half _Terminator, _Softness, _Ambient, _Spec;
         half _OutlineWidth, _OutlineDarken, _OutlineSat, _OutlineMaxWorld, _LineStrength;
         half _Char, _Ember, _Frost, _Flash, _Aim, _Sway;
+        half _SignLit;
     CBUFFER_END
+    // 12-13 用户：夜里木牌上的字要认得清 → 木牌 / 纸牌材质（_SignLit = 1）夜里补一层暖光，底色不低于“被灯笼照着”的亮度；
+    // _PSSignNight 由 SkyDome 按天色写（白天 0）。用 max，白天和本来就够亮的地方完全不变；积木城、山岩不开这个开关，夜景气氛不变
+    half _PSSignNight;
 
     // 沉浸场景（12-11）：远处融进地平线色。用全局参数、在顶点里算，不用 Unity 自带的雾（不多一倍着色器变体，打包也不会被剥离）。
     // _PSHaze.rgb = 地平线色，a = 最浓多少（混合现实时为 0 = 没有）；_PSHazeRange = 起点、1/(终点−起点)
@@ -216,6 +221,7 @@ Shader "PaperSiege/Block"
                 col += half3(1.0, 0.36, 0.08) * _Ember * (1.0h - m.g) * 1.6h;
                 // 自发光：灯笼纸面、火丸火纹、引信（只在道具材质里开）
                 col += base * SAMPLE_TEXTURE2D(_Albedo, sampler_Albedo, i.uv).a * _EmissionStrength;
+                col = max(col, base * half3(1.0h, 0.86h, 0.68h) * (_SignLit * _PSSignNight));
                 // 棱线：画在受光之后，和外轮廓描边是同一种颜色（不受光照影响，像墨线）
                 col = lerp(col, LineColor(base), lineK);
                 col = lerp(col, half3(1, 0.97, 0.9), _Flash * 0.6h);

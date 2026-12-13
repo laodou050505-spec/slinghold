@@ -263,21 +263,22 @@ namespace PaperSiege
             page = p;
             string[] keys = p switch
             {
-                Page.Main => new[] { Progress.Cleared ? "从头再来" : Progress.Unlocked == 0 ? "开始游戏" : "继续游戏", "选择关卡", "设置", "退出游戏", SceneKey() },   // 第五块 = 场景（12-12 用户：入口要醒目，不用钻进设置）；通关后：从第一关重新打（选关仍全开）
-                Page.Settings => new[] { "切换语言\nLanguage", Progress.OneHand ? "单手弓" : "双手弓", SceneKey(), SoundKey(), "返回" },
-                _ => new[] { "返回", null, null, null, null },
+                // 12-13 用户：场景放在设置前面（开始 → 选关 → 场景 → 设置 → 退出）；设置页不再放场景，换成“安全边界”；选关页加“看结局”
+                Page.Main => new[] { Progress.Cleared ? "从头再来" : Progress.Unlocked == 0 ? "开始游戏" : "继续游戏", "选择关卡", SceneKey(), "设置", "退出游戏" },   // 通关后：从第一关重新打（选关仍全开）
+                Page.Settings => new[] { "切换语言\nLanguage", Progress.OneHand ? "单手弓" : "双手弓", "安全边界", SoundKey(), "返回" },
+                _ => new[] { "返回", "看结局", null, null, null },
             };
             System.Action[] acts = p switch
             {
-                Page.Main => new System.Action[] { () => Begin(Progress.Cleared ? 0 : Progress.Unlocked), () => Go(Page.Levels), () => Go(Page.Settings), Quit, CycleScene },
-                Page.Settings => new System.Action[] { ToggleLanguage, () => { Progress.OneHand = !Progress.OneHand; tags[1].Retext(Progress.OneHand ? "单手弓" : "双手弓"); }, CycleScene, CycleSound, () => Go(Page.Main) },
-                _ => new System.Action[] { () => Go(Page.Main), null, null, null, null },
+                Page.Main => new System.Action[] { () => Begin(Progress.Cleared ? 0 : Progress.Unlocked), () => Go(Page.Levels), CycleScene, () => Go(Page.Settings), Quit },
+                Page.Settings => new System.Action[] { ToggleLanguage, () => { Progress.OneHand = !Progress.OneHand; tags[1].Retext(Progress.OneHand ? "单手弓" : "双手弓"); }, BoundaryCheck.Toggle, CycleSound, () => Go(Page.Main) },
+                _ => new System.Action[] { () => Go(Page.Main), () => { if (!busy) d.PreviewEnding(); }, null, null, null },
             };
             for (int i = 0; i < tags.Count; i++) tags[i].Set(keys[i], acts[i], instant, i * 0.08f);
             ShowLevels(p == Page.Levels, instant);
         }
 
-        void Go(Page p) { if (!busy) SetPage(p, false); }
+        void Go(Page p) { if (!busy) { if (BoundaryCheck.Open) BoundaryCheck.Toggle(); SetPage(p, false); } }
 
         static string SoundKey() => Progress.Music && Progress.Sfx ? "声音：开" : Progress.Sfx ? "声音：只留音效" : "声音：关";
         void CycleSound()
@@ -290,12 +291,19 @@ namespace PaperSiege
 
         // 12-11 场景模式：真实房间 → 房间调暗 → 沉浸天空 → …（切换时外景 / 透视立刻跟着变）
         static string SceneKey() => Progress.SceneMode switch { 0 => "场景：真实房间", 1 => "场景：房间调暗", _ => "场景：沉浸天空" };
-        void CycleScene()
+        // 12-13：封面上换场景也走一次幕布（和暂停板一样），不让天空 / 草地 / 透视一下子跳变
+        bool sceneSwitching;
+        void CycleScene() { if (!sceneSwitching && !busy) StartCoroutine(CycleSceneRun()); }
+        IEnumerator CycleSceneRun()
         {
+            sceneSwitching = true;
             Progress.SceneMode = (Progress.SceneMode + 1) % 3;
-            foreach (var t in tags) if (t.Key != null && t.Key.StartsWith("场景：")) t.Retext(SceneKey());   // 主页是第五块、设置页是第三块
-            d.arena.ApplySceneMode();
-            MRRig.Reapply();
+            foreach (var t in tags) if (t.Key != null && t.Key.StartsWith("场景：")) t.Retext(SceneKey());
+            yield return ViewFade.To(1f, 0.3f);
+            try { d.arena.ApplySceneMode(); MRRig.Reapply(); } catch (System.Exception e) { Debug.LogException(e); }
+            yield return null;
+            yield return ViewFade.To(0f, 0.45f);
+            sceneSwitching = false;
         }
 
         void ToggleLanguage()
@@ -340,7 +348,7 @@ namespace PaperSiege
                     var p = open ? Palette.WoodPaints[i % Palette.WoodPaints.Length] : Paint.Bare;
                     var b = WoodButton.Build("W_Cube", p, new Vector3(0.048f, 0.048f, 0.048f), (i + 1).ToString(), row, 0.5f);
                     int c = i % 6, r = i / 6;   // 18 关：6 列 × 3 排（一排就是两个时段）
-                    b.transform.localPosition = new Vector3(0.08f + c * 0.064f, 0.29f - r * 0.078f, -0.08f - c * 0.011f);
+                    b.transform.localPosition = new Vector3(0.08f + c * 0.064f, 0.245f - r * 0.078f, -0.08f - c * 0.011f);   // 12-13：整体下移 4.5 cm，让“返回”下面的“看结局”木签露出来
                     b.transform.localRotation = Quaternion.Euler(0, -8f - c * 2f, (i * 37 % 7) - 3);
                     b.remote = true; b.interactable = open; b.pressRadius = 0.035f;
                     b.onPress = () => Begin(lv);

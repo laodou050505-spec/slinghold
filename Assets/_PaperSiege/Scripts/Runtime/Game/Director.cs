@@ -39,7 +39,7 @@ namespace PaperSiege
         [Serializable]
         public class Stats { public int shots, blocked, caught, repaired, extinguished; public float bestShot; }
 
-        void Awake() { I = this; }
+        void Awake() { I = this; Time.timeScale = 1f; }   // 防项目设置里存进暂停时的 0（12-13 查出过）
         void OnDestroy() { if (I == this) I = null; MRRig.Recentered -= OnRecentered; }
 
         /// <summary>场地要不要重摆：第一次；系统回中过；或者上次没读到真实桌子、现在房间扫描里有桌子了</summary>
@@ -90,6 +90,7 @@ namespace PaperSiege
             gameObject.AddComponent<HandLostHint>();   // 两手跟丢 2.5 秒 → 提示把手抬到眼前
             gameObject.AddComponent<Secrets>();        // 12-12 彩蛋（天上开花 / 五花齐放 / 流星许愿 / 三连中礼花 / 拍拍帅旗）
             gameObject.AddComponent<SafetyHint>();     // 12-12 沉浸模式：提醒确认安全边界（每次启动一次）
+            gameObject.AddComponent<BoundaryCheck>();  // 12-13 设置页“安全边界”：看一眼真实房间 + 地上画出系统安全区
             gameObject.AddComponent<FocusPause>();     // 摘头显 / 系统菜单 → 冻结对局
             gameObject.AddComponent<PauseMenu>();      // 对局中的“暂停”木签 + 暂停板（继续 / 重来 / 回标题 + 手势速查小木牌）
             MRRig.Recentered += OnRecentered;
@@ -153,6 +154,7 @@ namespace PaperSiege
 
         public void StartLevel(int i)
         {
+            preview = false;
             beginning = false;
             ending = false;
             Mech.ResetLevel();
@@ -203,6 +205,24 @@ namespace PaperSiege
             if (timeLeft <= 0f) { timeUp = true; End(false); }
         }
 
+        /// <summary>12-13 用户：给一个按钮直接看最终结局 → 选关页“看结局”：进最后一关，城搭好、看过敌城后自动打倒王城，从头播完整个结局。
+        /// 只是预览：不记星、不解锁、不写通关标记（preview 在 StartLevel 里清掉）</summary>
+        public bool preview;
+        public void PreviewEnding() { StartCoroutine(PreviewRun()); }
+        System.Collections.IEnumerator PreviewRun()
+        {
+            int last = Levels.Count - 1;
+            if (phase == Phase.Title) BeginFromTitle(last); else StartLevel(last);   // 从封面来：先收封面、搭桌、升山岩（和正常开局同一过程）
+            for (float w = 0; !(phase == Phase.Battle && levelIndex == last) && w < 10f; w += Time.unscaledDeltaTime) yield return null;
+            preview = true;
+            yield return new WaitForSeconds(5.5f);   // 先看王城搭起来、投石机就位
+            if (phase != Phase.Battle || levelIndex != last || !preview) yield break;
+            while (paused) { yield return null; if (phase != Phase.Battle || !preview) yield break; }
+            catapult.Stop();
+            foreach (var p in Projectile.Live.ToArray()) if (p) Destroy(p.gameObject);
+            arena.enemy.DamageKing(99, arena.enemy.transform.position - arena.forward);
+        }
+
         public void End(bool win)
         {
             if (phase != Phase.Battle) return;
@@ -210,7 +230,7 @@ namespace PaperSiege
             SetPhase(win ? Phase.Won : Phase.Lost);
             if (sky && !(win && levelIndex == Levels.Count - 1)) sky.OnEnd(win);
             HintTag.HideAll();
-            if (win) { Progress.SetStars(levelIndex, ResultBoard.Score(this, true)); if (levelIndex + 1 > Progress.Unlocked) Progress.Unlocked = levelIndex + 1; }
+            if (win && !preview) { Progress.SetStars(levelIndex, ResultBoard.Score(this, true)); if (levelIndex + 1 > Progress.Unlocked) Progress.Unlocked = levelIndex + 1; }
             if (win && levelIndex == Levels.Count - 1) { StartCoroutine(Ending()); return; }
             if (win && Progress.Immersive) StartCoroutine(ImmersiveWin());
             StartCoroutine(ShowResult(win));
@@ -230,7 +250,7 @@ namespace PaperSiege
         System.Collections.IEnumerator Ending()
         {
             ending = true;
-            Progress.Cleared = true;
+            if (!preview) Progress.Cleared = true;
             if (sky) { arena.CeilingSkyRect(out var rc, out var rh); sky.Ending(4.6f, 13f, 4.2f, rc, rh); }   // 4.2 s 天窗开始扩开、4.6 s 烟花节开场齐射
             var e = arena.enemy;
             yield return new WaitForSeconds(0.8f);

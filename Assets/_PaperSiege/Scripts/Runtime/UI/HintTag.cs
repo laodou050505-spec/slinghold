@@ -34,6 +34,14 @@ namespace PaperSiege
         /// <summary>已分出胜负（结算挂着）时不再挂提示</summary>
         static bool Over => Director.I && (Director.I.phase == Director.Phase.Won || Director.I.phase == Director.Phase.Lost);
 
+        // 12-13 夜里字要认得清：纸牌用一份打开 _SignLit 的道具材质（夜里被灯笼照亮）；道具本身那份不动
+        static Material signMat;
+        static Material SignMat(Material src)
+        {
+            if (!signMat && src) { signMat = new Material(src) { name = src.name + "_Sign" }; signMat.SetFloat("_SignLit", 1f); }
+            return signMat ? signMat : src;
+        }
+
         public static HintTag Build(Transform head)
         {
             var h = new GameObject("HintTag").AddComponent<HintTag>();
@@ -57,7 +65,7 @@ namespace PaperSiege
             {
                 var g = new GameObject("Look"); g.transform.SetParent(tag, false);
                 g.AddComponent<MeshFilter>().sharedMesh = m.lod0;
-                g.AddComponent<MeshRenderer>().sharedMaterial = lib.propMaterial;
+                g.AddComponent<MeshRenderer>().sharedMaterial = SignMat(lib.propMaterial);
             }
             else
             {

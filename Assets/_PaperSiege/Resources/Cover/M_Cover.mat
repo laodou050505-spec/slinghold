@@ -39,6 +39,7 @@ Material:
     m_Floats:
     - _AOStrength: 0.75
     - _Ambient: 1.1
+    - _SignLit: 1
     - _BrushStrength: 0.55
     - _Char: 0
     - _Ember: 0

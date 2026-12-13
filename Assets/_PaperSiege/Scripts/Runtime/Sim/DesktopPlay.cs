@@ -55,7 +55,7 @@ namespace PaperSiege
             var mv = Vector3.zero;
             if (kb.wKey.isPressed) mv += fwd; if (kb.sKey.isPressed) mv -= fwd;
             if (kb.dKey.isPressed) mv += right; if (kb.aKey.isPressed) mv -= right;
-            t.position += mv * (0.6f * Time.deltaTime);
+            t.position += mv * (0.6f * Time.unscaledDeltaTime);   // 12-13：全用真实时间（暂停时 timeScale = 0，游戏时间不走）
             // ── 关卡 / 弹
             if (kb.nKey.wasPressedThisFrame) d.StartLevel((d.levelIndex + 1) % Levels.Count);
             if (kb.pKey.wasPressedThisFrame) d.StartLevel((d.levelIndex + Levels.Count - 1) % Levels.Count);
@@ -76,7 +76,8 @@ namespace PaperSiege
                 clickT = 0.08f;
                 return;
             }
-            if (clickT > 0f) { clickT -= Time.deltaTime; SimHands.Pose(1, SimHand1Point(), clickT > 0f); return; }
+            if (clickT > 0f) { clickT -= Time.unscaledDeltaTime;   // 12-13 用户：暂停后换场景卡住 —— 原来用游戏时间，暂停时这一下“捏住”永远松不开，之后什么都点不动
+                SimHands.Pose(1, SimHand1Point(), clickT > 0f); return; }
             if (bowUp && sling && ms.leftButton.wasPressedThisFrame && sling.state == PlayerSling.State.Held)
             {
                 drawing = true; press = mp;
@@ -106,7 +107,7 @@ namespace PaperSiege
             }
             if (patT >= 0f)
             {
-                patT += Time.deltaTime;
+                patT += Time.unscaledDeltaTime;
                 SimHands.Pose(1, patFrom - Vector3.up * Mathf.Min(0.13f, patT / 0.08f * 0.13f), false, false, Vector3.down);
                 if (patT > 0.2f) patT = -1f;
                 return;

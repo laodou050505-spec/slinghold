@@ -101,7 +101,7 @@ namespace PaperSiege
         }
 
         /// <summary>系统安全区：优先矩形游玩区（PlayArea），没有就用外轮廓；坐标从追踪空间换到世界</summary>
-        Vector2[] ReadBoundary()
+        public Vector2[] ReadBoundary()
         {
             if (!UnityEngine.XR.XRSettings.isDeviceActive) return null;
             try

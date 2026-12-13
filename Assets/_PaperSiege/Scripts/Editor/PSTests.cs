@@ -1438,8 +1438,8 @@ namespace PaperSiege.EditorTools
             Snap(dir, "1_悬停", h.position, t0, 45);
             Snap(dir, "1b_悬停近看", t0 - D.arena.forward * 0.22f + Vector3.up * 0.03f, t0, 40);
             SimHands.Hide(1);
-            // 设置
-            yield return PinchAt(cover.Tags[2].button.transform.position);
+            // 设置（12-13 起主页：开始 / 选关 / 场景 / 设置 / 退出）
+            yield return PinchAt(cover.Tags[3].button.transform.position);
             yield return new WaitForSeconds(1.0f);
             C($"捏“设置”后：{keys()}");
             Snap(dir, "2_设置页", h.position, h.position + D.arena.forward, 80);
@@ -1457,19 +1457,26 @@ namespace PaperSiege.EditorTools
             yield return PinchAt(cover.Tags[3].button.transform.position); yield return new WaitForSeconds(0.8f);
             yield return PinchAt(cover.Tags[3].button.transform.position); yield return new WaitForSeconds(0.8f);
             C($"再捏两次 music={Progress.Music} sfx={Progress.Sfx}");
-            // 场景模式：转一圈三种（每种拍一张），回到原来的
-            int sm0 = Progress.SceneMode;
-            for (int k = 0; k < 3; k++)
-            {
-                yield return PinchAt(cover.Tags[2].button.transform.position); yield return new WaitForSeconds(1.2f);
-                C($"场景模式 → {Progress.SceneMode}：{keys()}");
-                Snap(dir, $"4b_场景{Progress.SceneMode}", h.position, h.position + D.arena.forward, 80);
-            }
-            C($"场景模式回到 {Progress.SceneMode}（原 {sm0}）");
+            // 安全边界（12-13 起设置页第 3 块）：开 → 拍 → 再捏关
+            yield return PinchAt(cover.Tags[2].button.transform.position); yield return new WaitForSeconds(2.0f);
+            var bl = GameObject.Find("BoundaryChalk");
+            C($"捏安全边界后 线={(bl ? bl.activeInHierarchy.ToString() : "无")} 场景模式={Progress.SceneMode} 偷看房间={Progress.PeekRoom}");
+            Snap(dir, "4a_安全边界", h.position, h.position + (D.arena.forward + Vector3.down * 0.9f).normalized, 90);
+            yield return PinchAt(cover.Tags[2].button.transform.position); yield return new WaitForSeconds(1.5f);
+            C($"再捏关掉后 偷看房间={Progress.PeekRoom}：{keys()}");
             // 切回中文、返回
             yield return PinchAt(cover.Tags[0].button.transform.position); yield return new WaitForSeconds(1.5f);
             yield return PinchAt(cover.Tags[4].button.transform.position); yield return new WaitForSeconds(1.0f);
             C($"返回后 English={Loc.English}：{keys()}");
+            // 场景模式（12-13 起在主页第 3 块）：转一圈三种（每种拍一张），回到原来的
+            int sm0 = Progress.SceneMode;
+            for (int k = 0; k < 3; k++)
+            {
+                yield return PinchAt(cover.Tags[2].button.transform.position); yield return new WaitForSeconds(1.4f);
+                C($"场景模式 → {Progress.SceneMode}：{keys()}");
+                Snap(dir, $"4b_场景{Progress.SceneMode}", h.position, h.position + D.arena.forward, 80);
+            }
+            C($"场景模式回到 {Progress.SceneMode}（原 {sm0}）");
             // 选关
             Progress.Unlocked = Mathf.Max(Progress.Unlocked, 3);
             yield return PinchAt(cover.Tags[1].button.transform.position); yield return new WaitForSeconds(1.2f);
