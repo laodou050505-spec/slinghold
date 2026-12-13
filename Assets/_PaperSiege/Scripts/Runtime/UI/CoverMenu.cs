@@ -13,12 +13,6 @@ namespace PaperSiege
 {
     public class CoverMenu : MonoBehaviour
     {
-        // 12-13 用户：“看结局”只给开发者测试用，玩家看不到 → 只在编辑器和测试包（打包时加 PS_TEST，见 PSBuild.BuildApk(test)）里有
-#if UNITY_EDITOR || PS_TEST
-        public const bool TestTools = true;
-#else
-        public const bool TestTools = false;
-#endif
         Director d;
         Transform root, pole, lanternPivot, arm, fx;
         BannerCloth cloth;
@@ -269,16 +263,16 @@ namespace PaperSiege
             page = p;
             string[] keys = p switch
             {
-                // 12-13 用户：场景放在设置前面（开始 → 选关 → 场景 → 设置 → 退出）；设置页不再放场景，换成“安全边界”；选关页加“看结局”
+                // 12-13 用户：场景放在设置前面（开始 → 选关 → 场景 → 设置 → 退出）；设置页不再放场景，换成“安全边界”
                 Page.Main => new[] { Progress.Cleared ? "从头再来" : Progress.Unlocked == 0 ? "开始游戏" : "继续游戏", "选择关卡", SceneKey(), "设置", "退出游戏" },   // 通关后：从第一关重新打（选关仍全开）
                 Page.Settings => new[] { "切换语言\nLanguage", Progress.OneHand ? "单手弓" : "双手弓", "安全边界", SoundKey(), "返回" },
-                _ => new[] { "返回", TestTools ? "看结局" : null, null, null, null },
+                _ => new[] { "返回", null, null, null, null },
             };
             System.Action[] acts = p switch
             {
                 Page.Main => new System.Action[] { () => Begin(Progress.Cleared ? 0 : Progress.Unlocked), () => Go(Page.Levels), CycleScene, () => Go(Page.Settings), Quit },
                 Page.Settings => new System.Action[] { ToggleLanguage, () => { Progress.OneHand = !Progress.OneHand; tags[1].Retext(Progress.OneHand ? "单手弓" : "双手弓"); }, BoundaryCheck.Toggle, CycleSound, () => Go(Page.Main) },
-                _ => new System.Action[] { () => Go(Page.Main), () => { if (!busy) d.PreviewEnding(); }, null, null, null },
+                _ => new System.Action[] { () => Go(Page.Main), null, null, null, null },
             };
             for (int i = 0; i < tags.Count; i++) tags[i].Set(keys[i], acts[i], instant, i * 0.08f);
             ShowLevels(p == Page.Levels, instant);
@@ -354,7 +348,7 @@ namespace PaperSiege
                     var p = open ? Palette.WoodPaints[i % Palette.WoodPaints.Length] : Paint.Bare;
                     var b = WoodButton.Build("W_Cube", p, new Vector3(0.048f, 0.048f, 0.048f), (i + 1).ToString(), row, 0.5f);
                     int c = i % 6, r = i / 6;   // 18 关：6 列 × 3 排（一排就是两个时段）
-                    b.transform.localPosition = new Vector3(0.08f + c * 0.064f, (TestTools ? 0.245f : 0.29f) - r * 0.078f, -0.08f - c * 0.011f);   // 测试版整体下移 4.5 cm，让“返回”下面的“看结局”木签露出来；正式版没有这块，保持原位
+                    b.transform.localPosition = new Vector3(0.08f + c * 0.064f, 0.29f - r * 0.078f, -0.08f - c * 0.011f);
                     b.transform.localRotation = Quaternion.Euler(0, -8f - c * 2f, (i * 37 % 7) - 3);
                     b.remote = true; b.interactable = open; b.pressRadius = 0.035f;
                     b.onPress = () => Begin(lv);

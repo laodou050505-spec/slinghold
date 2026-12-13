@@ -56,7 +56,19 @@ namespace PaperSiege
             return r;
         }
 
-        Vector3 F => d.arena.forward;
+        /// <summary>挂结算板的朝向：一般是场地正前方；玩家转开超过 45°（结局里抬头四处看烟花、走开了）就挂到玩家正看着的方向，保证一回神就在眼前（12-13）</summary>
+        Vector3 F
+        {
+            get
+            {
+                var f = d.arena.forward;
+                var h = d.head ? Vector3.ProjectOnPlane(d.head.transform.forward, Vector3.up) : Vector3.zero;
+                if (h.sqrMagnitude < 0.01f && d.head) h = Vector3.ProjectOnPlane(d.head.transform.up, Vector3.up);   // 正抬头看天：用头顶朝向
+                if (h.sqrMagnitude < 0.01f) return f;
+                h.Normalize();
+                return Vector3.Angle(f, h) > 45f ? h : f;
+            }
+        }
 
         TextMeshPro Text(Transform parent, Vector3 pos, Vector2 size, float max, TextAlignmentOptions al, Color col)
         {

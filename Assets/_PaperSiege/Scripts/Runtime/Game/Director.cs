@@ -109,6 +109,7 @@ namespace PaperSiege
         /// <summary>标题页（封面 D：帅旗灯笼小场景）：盒盖合着，房间里只浮着封面那组实物；城和投石机都不摆（封面不出现游戏场景），开局时城一块块搭起来</summary>
         public void GoTitle()
         {
+            StopEnding();
             ending = false;
             paused = false; Time.timeScale = 1f;
             if (result) { result.Close(); result = null; }
@@ -152,9 +153,17 @@ namespace PaperSiege
             StartLevel(i);
         }
 
+        /// <summary>结局还在演就离开（回中重摆、测试里直接开局）：停掉结局协程，免得它接着去散掉下一局复用的投石机</summary>
+        void StopEnding()
+        {
+            if (endingCo != null) { StopCoroutine(endingCo); endingCo = null; }
+            endGen++;   // 正在散的投石机看到代数变了 → 还原大小、退出
+        }
+        int endGen;
+
         public void StartLevel(int i)
         {
-            preview = false;
+            StopEnding();
             beginning = false;
             ending = false;
             Mech.ResetLevel();
@@ -198,29 +207,17 @@ namespace PaperSiege
 
         void Update()
         {
+            // 12-13 兜底：结束后结算板一定要出来（结局协程中途出错 / 被打断也不能让玩家对着空场地）
+            if ((phase == Phase.Won || phase == Phase.Lost) && !result && Time.time - endedAt > (ending ? 26f : 6f))
+            {
+                Debug.LogWarning($"[木垒] 结算板兜底：结束 {Time.time - endedAt:0.0}s 还没挂出来 → 直接挂");
+                result = ResultBoard.Build(this, phase == Phase.Won, ending);
+            }
             if (phase != Phase.Battle) return;
             if (!timerPaused) timeLeft -= Time.deltaTime;
             // 时间到了 = 没打下对方的帅旗 = 这一关没过（唯一的赢法就是打倒帅旗；
             // 原来“比完整度”会让玩家躲满三分钟就赢，帅旗防护全失去意义）
             if (timeLeft <= 0f) { timeUp = true; End(false); }
-        }
-
-        /// <summary>12-13 用户：给一个按钮直接看最终结局 → 选关页“看结局”：进最后一关，城搭好、看过敌城后自动打倒王城，从头播完整个结局。
-        /// 只是预览：不记星、不解锁、不写通关标记（preview 在 StartLevel 里清掉）</summary>
-        public bool preview;
-        public void PreviewEnding() { StartCoroutine(PreviewRun()); }
-        System.Collections.IEnumerator PreviewRun()
-        {
-            int last = Levels.Count - 1;
-            if (phase == Phase.Title) BeginFromTitle(last); else StartLevel(last);   // 从封面来：先收封面、搭桌、升山岩（和正常开局同一过程）
-            for (float w = 0; !(phase == Phase.Battle && levelIndex == last) && w < 10f; w += Time.unscaledDeltaTime) yield return null;
-            preview = true;
-            yield return new WaitForSeconds(5.5f);   // 先看王城搭起来、投石机就位
-            if (phase != Phase.Battle || levelIndex != last || !preview) yield break;
-            while (paused) { yield return null; if (phase != Phase.Battle || !preview) yield break; }
-            catapult.Stop();
-            foreach (var p in Projectile.Live.ToArray()) if (p) Destroy(p.gameObject);
-            arena.enemy.DamageKing(99, arena.enemy.transform.position - arena.forward);
         }
 
         public void End(bool win)
@@ -230,8 +227,9 @@ namespace PaperSiege
             SetPhase(win ? Phase.Won : Phase.Lost);
             if (sky && !(win && levelIndex == Levels.Count - 1)) sky.OnEnd(win);
             HintTag.HideAll();
-            if (win && !preview) { Progress.SetStars(levelIndex, ResultBoard.Score(this, true)); if (levelIndex + 1 > Progress.Unlocked) Progress.Unlocked = levelIndex + 1; }
-            if (win && levelIndex == Levels.Count - 1) { StartCoroutine(Ending()); return; }
+            if (win) { Progress.SetStars(levelIndex, ResultBoard.Score(this, true)); if (levelIndex + 1 > Progress.Unlocked) Progress.Unlocked = levelIndex + 1; }
+            endedAt = Time.time;
+            if (win && levelIndex == Levels.Count - 1) { endingCo = StartCoroutine(Ending()); return; }
             if (win && Progress.Immersive) StartCoroutine(ImmersiveWin());
             StartCoroutine(ShowResult(win));
             Debug.Log($"[PaperSiege] 第 {levelIndex + 1} 关 {(win ? "胜" : "负")}  我方完整度 {arena.mine.Integrity:0.00} 敌方 {arena.enemy.Integrity:0.00}  射 {stats.shots} 挡 {stats.blocked} 接 {stats.caught}");
@@ -247,15 +245,17 @@ namespace PaperSiege
         ///   ⑤ 8.4～13.4 s 废墟里的积木一块块轻轻飘起、转着缩小，化成金色光点随风散去，投石机也一起散掉 —— 地上空了（收尾）；
         ///   ⑥ 约 20 s 终章横木垂下（烟花收尾时）。
         /// </summary>
+        Coroutine endingCo;
+        float endedAt;
         System.Collections.IEnumerator Ending()
         {
             ending = true;
             Music.EndingBegin();   // 12-13：对战曲淡出 → 结局铺垫（鼓滚 + 弦乐推到属和弦）→ 第一朵烟花炸开时起烟花段 → 天亮接结局曲
-            if (!preview) Progress.Cleared = true;
+            Progress.Cleared = true;
             if (sky) { arena.CeilingSkyRect(out var rc, out var rh); sky.Ending(4.6f, 13f, 4.2f, rc, rh); }   // 4.2 s 天窗开始扩开、4.6 s 烟花节开场齐射
             var e = arena.enemy;
             yield return new WaitForSeconds(0.8f);
-            if (!e) { yield return new WaitForSeconds(19f); if (phase == Phase.Won) result = ResultBoard.Build(this, true, true); yield break; }
+            if (!e) { yield return new WaitForSeconds(19f); if (phase == Phase.Won && !result) result = ResultBoard.Build(this, true, true); yield break; }
             float U = e.unit;
             var c = e.transform.position;
             var all = new System.Collections.Generic.List<Block>();
@@ -320,7 +320,11 @@ namespace PaperSiege
             var rest = new System.Collections.Generic.List<Block>();
             foreach (var b in e.blocks) if (b && !b.Dead) rest.Add(b);
             var head = this.head ? this.head.transform.position : Vector3.zero;
-            rest.Sort((x, y) => (Vector3.Distance(y.transform.position, head) + UnityEngine.Random.value * 0.6f).CompareTo(Vector3.Distance(x.transform.position, head) + UnityEngine.Random.value * 0.6f));
+            // 12-13 修：原来比较函数里每次现取随机数 → 同两块前后比较结果不一致，排序会越界读到空位抛异常，结局中断、结算板不出来。
+            // 改成每块先算好一个固定的排序值（距离 + 一点随机），再按它排
+            var sortKey = new System.Collections.Generic.Dictionary<Block, float>();
+            foreach (var b in rest) sortKey[b] = Vector3.Distance(b.transform.position, head) + UnityEngine.Random.value * 0.6f;
+            rest.Sort((x, y) => sortKey[y].CompareTo(sortKey[x]));
             var kingB = e.king;
             if (kingB) { rest.Remove(kingB); rest.Add(kingB); }
             float span = 5.0f;
@@ -331,7 +335,7 @@ namespace PaperSiege
                 yield return new WaitForSeconds(span / Mathf.Max(1, rest.Count));
             }
             yield return new WaitForSeconds(6.5f);   // 看烟花、等天亮（烟花放到约 19.5 s）
-            if (phase == Phase.Won) result = ResultBoard.Build(this, true, true);
+            if (phase == Phase.Won && !result) result = ResultBoard.Build(this, true, true);
         }
 
         /// <summary>一块积木散去：停住物理 → 轻轻飘起 4～8 cm、慢慢转 → 缩小到没，同时冒一小撮金色光点</summary>
@@ -379,10 +383,12 @@ namespace PaperSiege
         {
             if (!tr) yield break;
             var p0 = tr.position; var s0 = tr.localScale;
+            int gen = endGen;
             Fx.Dust(p0 + Vector3.up * size * 0.3f, size * 0.25f, 10);
             Sfx.Sparkle(p0 + Vector3.up * size * 0.3f);
             for (float t = 0; t < 1.4f && tr; t += Time.deltaTime)
             {
+                if (gen != endGen) { tr.localScale = s0; yield break; }   // 结局被打断（已经开下一局）：投石机要原样留给下一局
                 float k = t / 1.4f;
                 tr.position = p0 + Vector3.up * 0.05f * Mathf.SmoothStep(0, 1, k);
                 tr.localScale = s0 * (1f - Mathf.Pow(Mathf.Clamp01((k - 0.2f) / 0.8f), 1.5f));
@@ -418,7 +424,7 @@ namespace PaperSiege
         System.Collections.IEnumerator ShowResult(bool win)
         {
             yield return new WaitForSeconds(win ? 2.5f : 2.0f);   // 先看完倒塌 / 烟花
-            if (phase == Phase.Won || phase == Phase.Lost) result = ResultBoard.Build(this, win);
+            if ((phase == Phase.Won || phase == Phase.Lost) && !result) result = ResultBoard.Build(this, win);
         }
 
         /// <summary>调试 / 自动测试：从 from 用给定速度大小打 at（取低抛解；打不到就用最大速度 45°）</summary>
