@@ -13,13 +13,80 @@ namespace PaperSiege
         float baseVol = 0.32f;
         Director d;
 
+        public static Music I;
         public static Music Build(Director d)
         {
             var m = new GameObject("Music").AddComponent<Music>();
+            I = m;
             m.d = d;
             m.a = m.gameObject.AddComponent<AudioSource>(); m.b = m.gameObject.AddComponent<AudioSource>();
             foreach (var s in new[] { m.a, m.b }) { s.loop = true; s.spatialBlend = 0; s.volume = 0; s.playOnAwake = false; }
+            m.cueA = m.gameObject.AddComponent<AudioSource>(); m.cueB = m.gameObject.AddComponent<AudioSource>();
+            foreach (var s in new[] { m.cueA, m.cueB }) { s.loop = false; s.spatialBlend = 0; s.volume = 0; s.playOnAwake = false; }
             return m;
+        }
+
+        // ───── 12-13 结局配乐跟着画面走（用户：结局的音乐和音效要跟上）
+        //   ① 帅旗倒下：对战曲 1 秒内淡出，0.5 秒后起“铺垫”（finale_build：低音鼓滚越来越密 + 弦乐推到属和弦，推到顶后悬着）；
+        //   ② 第一朵烟花炸开的那一刻（SkyDome 按这一朵的升空时间告诉我们）：铺垫 0.2 秒收掉，“烟花段”（finale）从重音开始播，
+        //      和烟花节对拍：主秀 → 8 s 高潮 → 10 s 金柳往下落的铃音；
+        //   ③ 烟花段快完时交叉淡入天亮的结局曲（ending，循环，一直放到结算之后）。
+        //   一次性的两段用游戏时间排：暂停时跟着暂停（烟花也停着），继续后接着放，不会和画面错开。
+        AudioSource cueA, cueB;   // A = 铺垫，B = 烟花段
+        int endStage;             // 0 没在结局；1 等铺垫开始；2 铺垫中（等第一朵烟花）；3 烟花段；4 结局曲
+        float stageAt, finaleAt = -1f;
+        bool cuePaused;
+
+        public static void EndingBegin() { if (I) I.BeginEnding(); }
+        /// <summary>delay 秒后第一朵烟花炸开（= 它的升空时间）</summary>
+        public static void FinaleAt(float delay) { if (I && I.endStage is 1 or 2) { I.finaleAt = Time.time + delay; Debug.Log($"[配乐] 第一朵烟花 {delay:0.00}s 后炸开"); } }
+        public int EndStage => endStage;
+        public float FinaleTime => cueB && cueB.isPlaying ? cueB.time : -1f;
+
+        void BeginEnding()
+        {
+            endStage = 1; stageAt = Time.time + 0.5f; finaleAt = -1f;
+            cueA.Stop(); cueB.Stop();
+        }
+
+        void ResetEnding()
+        {
+            endStage = 0; finaleAt = -1f;
+            cueA.Stop(); cueB.Stop(); cueA.volume = cueB.volume = 0f; cuePaused = false;
+        }
+
+        /// <summary>结局的一次性配乐；返回对循环声道（对战曲 / 结局曲）该用的音量系数</summary>
+        float UpdateEnding(float target)
+        {
+            if (!d.ending) { if (endStage != 0) ResetEnding(); return 1f; }
+            if (endStage == 0) return 1f;   // 没走 Ending() 开头（不该发生）：退回老办法（天亮换结局曲）
+            // 暂停：一次性配乐跟着停
+            if (d.paused != cuePaused)
+            {
+                cuePaused = d.paused;
+                foreach (var c in new[] { cueA, cueB }) { if (cuePaused) c.Pause(); else c.UnPause(); }
+            }
+            if (d.paused) return endStage == 4 ? 1f : 0f;
+            if (endStage == 1 && Time.time >= stageAt)
+            {
+                endStage = 2;
+                cueA.clip = Clip("finale_build", 5); cueA.time = 0; cueA.volume = target; cueA.Play();
+                Debug.Log("[配乐] 结局铺垫开始");
+            }
+            // 第一朵烟花炸开（没收到通知就按 9 秒兜底）
+            if (endStage <= 2 && ((finaleAt >= 0f && Time.time >= finaleAt) || Time.time >= stageAt + 8.5f))
+            {
+                endStage = 3;
+                cueB.clip = Resources.Load<AudioClip>("Audio/Music/finale"); cueB.time = 0; cueB.volume = target;
+                if (cueB.clip) cueB.Play();
+                Debug.Log($"[配乐] 烟花段开始（{(finaleAt >= 0f ? "卡第一朵烟花" : "兜底")}）");
+            }
+            cueA.volume = Mathf.MoveTowards(cueA.volume, endStage == 2 ? target : 0f, Time.deltaTime * (endStage == 2 ? 0.6f : 1.6f));
+            if (endStage >= 3 && cueA.isPlaying && cueA.volume <= 0f) cueA.Stop();
+            if (endStage == 3 && (!cueB.clip || !cueB.isPlaying || cueB.time >= cueB.clip.length - 3.5f)) { endStage = 4; Debug.Log("[配乐] 接结局曲"); }
+            if (endStage == 4) cueB.volume = Mathf.MoveTowards(cueB.volume, 0f, Time.deltaTime * 0.12f);   // 约 2.7 秒和结局曲交叉
+            else if (endStage == 3) cueB.volume = target;
+            return endStage == 4 ? 1f : 0f;   // 1～3：循环声道静音（对战曲淡出）；4：结局曲淡入
         }
 
         // 时段 → (BPM, 是否小调, 种子)
@@ -115,7 +182,7 @@ namespace PaperSiege
             int tod = d.level != null ? d.level.timeOfDay : 0;
             string key = "tod" + tod;
             if (d.phase == Director.Phase.Title) { key = "title"; tod = 0; }
-            if (d.ending && d.sky && d.sky.dawn > 0.15f) { key = "ending"; tod = 0; }   // 结局：天一亮就换成结局那首
+            if (d.ending && (endStage == 4 || (endStage == 0 && d.sky && d.sky.dawn > 0.15f))) { key = "ending"; tod = 0; }   // 结局：烟花段收尾时接结局那首
             if (key != currentKey)
             {
                 currentKey = key;
@@ -125,8 +192,12 @@ namespace PaperSiege
             float target = Progress.Music ? baseVol : 0f;
             if (d.phase == Director.Phase.Title) target *= 0.8f;
             if (d.phase == Director.Phase.Won || d.phase == Director.Phase.Lost) target *= d.ending ? 0.9f : 0.35f;
+            float cueTarget = Progress.Music ? baseVol : 0f;
+            float loopK = UpdateEnding(cueTarget);
             if (d.paused) target *= 0.4f;   // 暂停时音乐压低（不停，免得一片死寂）
-            a.volume = Mathf.MoveTowards(a.volume, target, Time.unscaledDeltaTime * 0.3f);
+            target *= loopK;
+            float fade = d.ending && endStage is 1 or 2 or 3 ? 1.0f : 0.3f;   // 帅旗倒下：对战曲 1 秒内淡出
+            a.volume = Mathf.MoveTowards(a.volume, target, Time.unscaledDeltaTime * fade);
             b.volume = Mathf.MoveTowards(b.volume, 0f, Time.unscaledDeltaTime * 0.3f);
             if (b.volume <= 0f && b.isPlaying) b.Stop();
             // 11-26：去掉“最后 30 秒音乐加速 6%”——AudioSource.pitch 会连音高一起抬（约一个半音），听着像跑调

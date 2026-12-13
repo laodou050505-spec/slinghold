@@ -374,8 +374,12 @@ namespace PaperSiege
 
         class FwLife : MonoBehaviour
         {
-            public float soundAt = -1f; public Vector3 soundPos;
-            void Update() { if (soundAt >= 0f && Time.time >= soundAt) { soundAt = -1f; Sfx.Firework(soundPos); } }
+            public float soundAt = -1f, launchAt = -1f; public Vector3 soundPos, launchPos; public bool big;
+            void Update()
+            {
+                if (launchAt >= 0f && Time.time >= launchAt) { launchAt = -1f; Sfx.FwLaunch(launchPos); }
+                if (soundAt >= 0f && Time.time >= soundAt) { soundAt = -1f; Sfx.Firework(soundPos, big); if (big) Debug.Log("[配乐] 大烟花炸响"); }
+            }
             void OnDestroy() { FireworksAlive = Mathf.Max(0, FireworksAlive - 1); }
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void ResetFw() => FireworksAlive = 0;
@@ -451,6 +455,9 @@ namespace PaperSiege
         /// 混合现实按距离放大到最多 1.7 倍；沉浸模式按距离放大不封顶（几十米外的山谷上空放，看起来就是真的大烟花）。
         /// 返回 false = 同屏已满没放。
         /// </summary>
+        /// <summary>12-13：下一朵用“大烟花”的声音（更沉的轰 + 山谷回声）：结局开场齐射、金柳</summary>
+        public static bool BigNext;
+
         public static bool Firework(Vector3 p, Color c, FwKind kind, float scale, float riseTime = 0.6f, bool sound = true, Vector3? from = null)
         {
             if (FireworksAlive >= (HeadsetPerf.Tier > 0 ? FireworksCap / 2 : FireworksCap)) return false;
@@ -563,7 +570,13 @@ namespace PaperSiege
             if (Progress.Immersive || FwDay) Smoke(root.transform, p, c, scale, riseTime, FwDay);
 
             Object.Destroy(root, riseTime + Mathf.Max(life * LifeK, Progress.Immersive || FwDay ? 7f : 0f) + 0.6f);
-            if (sound) { life0.soundPos = p; life0.soundAt = Time.time + riseTime + dist / 340f; }   // 光比声快：远处的烟花先看见、后听见
+            bool big = BigNext; BigNext = false;
+            if (sound)
+            {
+                life0.soundPos = p; life0.soundAt = Time.time + riseTime + dist / 340f;   // 光比声快：远处的烟花先看见、后听见
+                life0.big = big;
+                life0.launchPos = a; life0.launchAt = Time.time + (camT ? Vector3.Distance(camT.position, a) : 8f) / 340f;   // 12-13：升空的“咻”
+            }
             SkyDome.Flash(c, riseTime, p);
             return true;
         }

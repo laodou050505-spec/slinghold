@@ -72,7 +72,9 @@ namespace PaperSiege.EditorTools
             ai.loadInBackground = music;
             var st = ai.defaultSampleSettings;
             st.preloadAudioData = true;
-            st.loadType = music ? AudioClipLoadType.Streaming : AudioClipLoadType.DecompressOnLoad;
+            // 12-13：结局的两段一次性配乐（finale_build / finale）要卡在烟花炸开那一刻起播 → 压缩存内存（流式起播有延迟）
+            bool cue = music && System.IO.Path.GetFileNameWithoutExtension(assetPath).StartsWith("finale");
+            st.loadType = cue ? AudioClipLoadType.CompressedInMemory : music ? AudioClipLoadType.Streaming : AudioClipLoadType.DecompressOnLoad;
             st.compressionFormat = music ? AudioCompressionFormat.Vorbis : AudioCompressionFormat.ADPCM;
             st.quality = music ? 0.55f : 1f;
             ai.defaultSampleSettings = st;

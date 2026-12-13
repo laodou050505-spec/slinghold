@@ -129,11 +129,15 @@ namespace PaperSiege.EditorTools
 
         public static void BuildApkLater() => EditorApplication.delayCall += () =>
         {
-            string msg; try { msg = BuildApk(); } catch (Exception e) { msg = "Failed 异常 " + e.Message; }
+            string msg; try { msg = BuildBoth(); } catch (Exception e) { msg = "Failed 异常 " + e.Message; }
             File.AppendAllText(ResultFile, DateTime.Now.ToString("HH:mm:ss ") + msg + "\n");
         };
 
-        public static string BuildApk()
+        /// <summary>12-13：一次打两个包 —— 给玩家的正式包 + 带“看结局”等测试工具的测试包（文件名带 _test）</summary>
+        public static string BuildBoth() => BuildApk(false) + "\n" + BuildApk(true);
+
+        public static string BuildApk() => BuildApk(false);
+        public static string BuildApk(bool test)
         {
             if (EditorApplication.isPlaying) return "Failed 先退出运行模式";
             AssetDatabase.Refresh();
@@ -159,8 +163,8 @@ namespace PaperSiege.EditorTools
             PlayerSettings.bundleVersion = "0.2." + DateTime.Now.ToString("MMdd");
             PlayerSettings.Android.bundleVersionCode = int.Parse(DateTime.Now.ToString("MMddHH"));
             Directory.CreateDirectory(Path.Combine(Application.dataPath, "../Builds"));
-            var path = Path.GetFullPath(Path.Combine(Application.dataPath, $"../Builds/Slinghold_{DateTime.Now:MMdd_HHmm}.apk"));
-            var rep = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { ProjectSetup.ScenePath }, locationPathName = path, target = BuildTarget.Android, targetGroup = BuildTargetGroup.Android, options = BuildOptions.None });
+            var path = Path.GetFullPath(Path.Combine(Application.dataPath, $"../Builds/Slinghold_{DateTime.Now:MMdd_HHmm}{(test ? "_test" : "")}.apk"));
+            var rep = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { ProjectSetup.ScenePath }, locationPathName = path, target = BuildTarget.Android, targetGroup = BuildTargetGroup.Android, options = BuildOptions.None, extraScriptingDefines = test ? new[] { "PS_TEST" } : null });
             var s = rep.summary;
             return $"{s.result} 用时 {s.totalTime.TotalMinutes:0.0} 分钟 APK {(File.Exists(path) ? new FileInfo(path).Length / 1048576f : 0):0.0} MB 错误 {s.totalErrors} → {path}\n准备：{prep}";
         }

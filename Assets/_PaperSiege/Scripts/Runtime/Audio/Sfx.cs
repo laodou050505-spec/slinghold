@@ -53,11 +53,14 @@ namespace PaperSiege
             return arr[k];
         }
 
-        static void Play(AudioClip c, Vector3 p, float vol = 1f, float pitch = 1f, float spread = 0.04f)
+        /// <summary>minDist / maxDist：多远以内不衰减、多远以外不再变小。桌面上的声音用默认 0.6 / 12 m；
+        /// 烟花这种远处的大声源要放大（12-13：原来按 12 m 衰减，天窗里 9 m 外的烟花只剩约 7%，沉浸模式 50 m 外几乎听不见）</summary>
+        static void Play(AudioClip c, Vector3 p, float vol = 1f, float pitch = 1f, float spread = 0.04f, float minDist = 0.6f, float maxDist = 12f)
         {
             if (!Progress.Sfx || !c) return;
             Init();
             var s = pool[next++ % pool.Length];
+            s.minDistance = minDist; s.maxDistance = maxDist;
             s.transform.position = p;
             s.pitch = pitch * Random.Range(1f - spread, 1f + spread);
             s.PlayOneShot(c, vol);
@@ -106,13 +109,35 @@ namespace PaperSiege
         /// <summary>结算时铜星钉上</summary>
         public static void Star(Vector3 p) => Play(Pick("star", Synth.Ding), p, 0.6f, 1f, 0f);
         /// <summary>烟花炸开。烟花节高潮时一瞬间好几朵：间隔不到 0.09 秒的只放一个，叠在一起会糊成一团爆音</summary>
-        public static void Firework(Vector3 p)
+        public static void Firework(Vector3 p, bool big = false)
         {
-            if (Time.time - lastFw < 0.09f) return;
+            if (Time.time - lastFw < 0.09f && !big) return;
             lastFw = Time.time;
-            Play(Pick("firework", Synth.Firework), p, Random.Range(0.7f, 0.9f), Random.Range(0.88f, 1.12f));
+            if (big) Play(Pick("firework_big", Synth.Firework), p, 1f, Random.Range(0.94f, 1.04f), 0f, 30f, 400f);
+            else Play(Pick("firework", Synth.Firework), p, Random.Range(0.7f, 0.9f), Random.Range(0.88f, 1.12f), 0.04f, 22f, 400f);
         }
         static float lastFw = -1f;
+
+        /// <summary>12-13：烟花升空的“咚 + 咻——”（发射点的位置；挤在一起的只放一个）</summary>
+        public static void FwLaunch(Vector3 p)
+        {
+            if (Time.time - lastLaunch < 0.11f) return;
+            lastLaunch = Time.time;
+            Play(Pick("fw_launch", null), p, Random.Range(0.55f, 0.7f), Random.Range(0.9f, 1.1f), 0.04f, 18f, 400f);
+        }
+        static float lastLaunch = -1f;
+
+        /// <summary>12-13：积木化成金色光点时一小串轻轻的叮（一大片一起散时每 0.15 秒最多一个）</summary>
+        public static void Sparkle(Vector3 p)
+        {
+            if (Time.time - lastSparkle < 0.15f) return;
+            lastSparkle = Time.time;
+            Play(Pick("sparkle", null), p, Random.Range(0.5f, 0.7f), 1f, 0f, 1.5f, 20f);
+        }
+        static float lastSparkle = -1f;
+
+        /// <summary>12-13：一群鸟被惊起的扑翅声</summary>
+        public static void Flutter(Vector3 p) => Play(Pick("flutter", null), p, 0.9f, 1f, 0.05f, 5f, 60f);
 
         /// <summary>拉弓时每帧调：tension 0～1。只在“又拉开了一截”时咯吱一下，停着不动就没声</summary>
         public static void Creak(Vector3 p, float tension)

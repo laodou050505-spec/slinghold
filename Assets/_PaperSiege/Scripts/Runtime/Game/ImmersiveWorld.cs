@@ -359,6 +359,7 @@ namespace PaperSiege
             if (!BirdFlock.wing) return;   // 盘旋鸟群还没建（不是沉浸模式）
             var g = new GameObject("ScatterBirds").AddComponent<ScatterBirds>();
             g.transform.position = origin;
+            Sfx.Flutter(origin + Vector3.up * 1.5f);   // 12-13：惊起的扑翅声
             away = Vector3.ProjectOnPlane(away, Vector3.up).normalized;
             var side = Vector3.Cross(Vector3.up, away);
             g.bs = new B[n];

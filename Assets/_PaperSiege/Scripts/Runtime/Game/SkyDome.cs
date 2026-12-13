@@ -237,15 +237,18 @@ namespace PaperSiege
         /// 放一朵烟花。混合现实：照原样从炸点下方蹿上来；沉浸模式：火球从炸点更远处的山谷里（远山背后、地面以下）升上来，
         /// 升空时间按距离算（约 16 m/s），看起来就是远处真放的烟花，而不是凭空出现在城头上
         /// </summary>
+        float lastRise;   // 上一朵的升空时间（结局配乐按第一朵炸开的时刻起烟花段）
         bool Fire(Vector3 p, Color c, Fx.FwKind k, float s, float rise, bool snd = true)
         {
+            lastRise = rise;
             if (!Progress.Immersive) return Fx.Firework(p, c, k, s, rise, snd);
             var head = d && d.head ? d.head.transform.position : Vector3.up * 1.5f;
             var h = p - head; h.y = 0; var dir = h.sqrMagnitude > 1f ? h.normalized : Vector3.forward;
             var from = p + dir * Random.Range(3f, 9f) + Vector3.Cross(Vector3.up, dir) * Random.Range(-3f, 3f);
             from.y = -2f;
             float len = Vector3.Distance(from, p);
-            return Fx.Firework(p, c, k, s, Mathf.Clamp(len / 16f, 1.4f, 2.6f), snd, from);
+            lastRise = Mathf.Clamp(len / 16f, 1.4f, 2.6f);
+            return Fx.Firework(p, c, k, s, lastRise, snd, from);
         }
         bool Fire(Vector3 p, Color c) => Fire(p, c, Fx.FwKind.Chrysanthemum, 0.75f, 0.4f);
         // ───── 12-12 彩蛋用（Secrets）
@@ -473,7 +476,9 @@ namespace PaperSiege
             // ① 开场齐射
             for (int i = 0; i < 5; i++)
             {
+                if (i == 0) Fx.BigNext = true;
                 Fire(ShowPoint(), Fest(), i % 2 == 0 ? Fx.FwKind.Chrysanthemum : Fx.FwKind.Peony, 1.3f, 1.0f, i == 0);
+                if (i == 0) Music.FinaleAt(lastRise);   // 12-13：配乐的重音落在第一朵炸开的那一刻（两种模式升空时间不同，各自对上）
                 yield return new WaitForSeconds(0.06f);
             }
             yield return new WaitForSeconds(1.4f);
@@ -508,7 +513,7 @@ namespace PaperSiege
             }
             // ④ 收尾：一排金柳 + 碎银
             yield return new WaitForSeconds(0.5f);
-            for (int i = 0; i < 8; i++) { Fire(ShowPoint(), Color.white, Fx.FwKind.Willow, 1.4f, 0.8f, i % 2 == 0); yield return new WaitForSeconds(0.07f); }
+            for (int i = 0; i < 8; i++) { if (i == 0 || i == 4) Fx.BigNext = true; Fire(ShowPoint(), Color.white, Fx.FwKind.Willow, 1.4f, 0.8f, i % 2 == 0); yield return new WaitForSeconds(0.07f); }
             yield return new WaitForSeconds(1.6f);
             Fire(ShowPoint(), new Color(0.9f, 0.95f, 1f), Fx.FwKind.Crackle, 1.2f, 0.7f);
             yield return new WaitForSeconds(0.3f);
@@ -591,6 +596,7 @@ namespace PaperSiege
         // ───── 12-12 沉浸模式输了：风暴压过来（天空的暗云层 _PSStorm + 草被狂风吹倒 _PSGale + 草屑 + 光压暗）。真实房间模式还是盒盖合回来
         float storm, gale;
         ParticleSystem gust;
+        AudioSource wind;
         void UpdateStorm(float dt)
         {
             bool want = Progress.Immersive && d.phase == Director.Phase.Lost;
@@ -611,6 +617,18 @@ namespace PaperSiege
             {
                 var em = gust.emission; em.rateOverTime = 45f * gale;
                 if (storm <= 0f) { Destroy(gust.gameObject, 4f); gust = null; }
+            }
+            // 12-13：风暴的风声（一阵一阵，跟着 gale 起落；全视野的环境声，不做方位）
+            float wv = Progress.Sfx && Progress.Immersive ? Mathf.Clamp01(storm * 1.4f) * (0.55f + 0.45f * gale) * 0.6f : 0f;
+            if (wv > 0.001f && !wind)
+            {
+                var clip = Resources.Load<AudioClip>("Audio/Sfx/wind_loop_1");
+                if (clip) { wind = gameObject.AddComponent<AudioSource>(); wind.clip = clip; wind.loop = true; wind.spatialBlend = 0f; wind.playOnAwake = false; wind.volume = 0f; wind.Play(); }
+            }
+            if (wind)
+            {
+                wind.volume = Mathf.MoveTowards(wind.volume, wv, Time.unscaledDeltaTime * 0.5f);
+                if (wv <= 0.001f && wind.volume <= 0.001f) { Destroy(wind); wind = null; }
             }
         }
 

@@ -995,7 +995,265 @@ def make_ending():
     return mixdown(s, MIX_STD, 2.4, -20)
 
 
-MUSIC = {'title': make_title, 'tod0': make_tod0, 'tod1': make_tod1, 'tod2': make_tod2, 'tod3': make_tod3, 'tod4': make_tod4, 'tod5': make_tod5, 'ending': make_ending}
+# ─────────────────────────────────────────── 12-13 结局声音跟上画面
+
+def gen_fw_launch(i):
+    """烟花升空（12-13）：发射筒一声闷“咚”+ 一路往上的“咻——”气流声（带通噪声中心频率往上扫）；第 1 个变体带一点很轻的哨音"""
+    rng = np.random.default_rng(2100 + i)
+    dur = 1.5
+    n = int(dur * SR)
+    t = T(dur)
+    thump = sweep_sine(dur, 150, 70, 0.04) * env(n, 0.002, 0.05) * 0.8 + lp(rng.standard_normal(n), 500, 2) * env(n, 0.001, 0.03) * 0.6
+    fc = 500 + 1900 * (1 - np.exp(-t / 0.55))
+    shape = np.clip(t / 0.08, 0, 1) * np.exp(-np.maximum(t - 0.5, 0) / 0.35)
+    whoosh = svf(rng.standard_normal(n), fc, q=2.2) * shape * 0.55
+    x = thump + whoosh
+    if i == 0:
+        f = 1100 + 900 * (1 - np.exp(-t / 0.6))
+        x += np.sin(2 * np.pi * np.cumsum(f) / SR) * shape * 0.05
+    x = lp(hp(x, 60, 2), 4500, 2)
+    return finish(add_reverb(x, 0.3, rt60=1.2, size=2.0, seed=13), rms_db=-24)
+
+
+def gen_firework_big(i):
+    """大烟花（12-13，开场齐射 / 金柳）：更沉的“轰”+ 更长的噼啪 + 远处山谷两次回声"""
+    rng = np.random.default_rng(2200 + i)
+    dur = 4.2
+    n = int(dur * SR)
+    pop = lp(rng.standard_normal(n), 420, 2) * env(n, 0.003, 0.12) * 1.2 + sweep_sine(dur, 120, 58, 0.08) * env(n, 0.003, 0.22) * 0.9
+    crack = np.zeros(n)
+    tt = 0.15
+    while tt < 3.2:
+        dens = np.exp(-((tt - 0.6) / 0.9) ** 2) + 0.08
+        crack[int(tt * SR)] += rng.uniform(0.2, 1.0) * dens
+        tt += rng.exponential(0.012 / dens)
+    crack = bp(crack, 1400, 5000, 2) * 3.2
+    x = pop + crack
+    for d, g in ((0.38, 0.32), (0.85, 0.16)):
+        k = int(d * SR)
+        x[k:] += lp(x[: n - k], 900, 2) * g
+    x = hp(lp(x, 6500, 1), 55, 2)   # 头显喇叭放不出 60 Hz 以下，留着只会糊
+    return finish(add_reverb(x, 0.45, rt60=2.4, size=3.0, seed=17), rms_db=-19)
+
+
+def gen_sparkle(i):
+    """积木化成金色光点（12-13）：一小串轻轻的高音叮（五声音阶、很短）+ 一层细细的气声，安静不刺"""
+    rng = np.random.default_rng(2300 + i)
+    dur = 1.4
+    n = int(dur * SR)
+    buf = np.zeros(n)
+    pent = [0, 2, 4, 7, 9]
+    t0 = 0.0
+    for k in range(rng.integers(4, 7)):
+        m = 76 + pent[rng.integers(0, 5)] + (12 if rng.random() < 0.35 else 0)   # 最高约 2.2 kHz，不进刺耳区
+        put(buf, kalimba(midi(m), rng.uniform(0.35, 0.7), rng, 0.8) * 0.5, t0)
+        t0 += rng.uniform(0.04, 0.12)
+    air = bp(rng.standard_normal(n), 3000, 9000, 1) * env(n, 0.08, 0.25) * 0.05
+    x = lp(buf + air, 7000, 2)
+    return finish(add_reverb(x, 0.35, rt60=1.0, size=1.0, seed=19), rms_db=-27)
+
+
+def gen_flutter(i):
+    """一群鸟被惊起（12-13）：十几只鸟错开起飞，每只一阵翅膀拍打（短促的宽带“扑”），越飞越远越轻"""
+    rng = np.random.default_rng(2400 + i)
+    dur = 2.8
+    n = int(dur * SR)
+    buf = np.zeros(n)
+    for b in range(14):
+        st = b * 0.07 + rng.uniform(0, 0.25)
+        rate = rng.uniform(9, 13)
+        g0 = rng.uniform(0.5, 1.0)
+        tt = st
+        while tt < dur - 0.1:
+            age = tt - st
+            g = g0 * np.exp(-age / 0.8)
+            if g < 0.03:
+                break
+            m = int(0.035 * SR)
+            flap = bp(rng.standard_normal(m), 350, 2600, 2) * env(m, 0.004, 0.009)
+            put(buf, flap, tt, g)
+            tt += 1.0 / rate * rng.uniform(0.9, 1.1)
+    x = lp(buf, 5000, 2)
+    return finish(add_reverb(x, 0.2, rt60=0.8, size=2.0, seed=23), rms_db=-21)
+
+
+def gen_wind_loop(i):
+    """大风（12-13，沉浸模式失败的风暴）：低沉的风 + 一阵阵带呼啸的高频（慢扫的带通），8 秒无缝循环"""
+    rng = np.random.default_rng(2500 + i)
+    dur = 8.0
+    n = int(dur * SR)
+    t = T(dur)
+    # 周期 = 8 秒的整数分之一 → 循环点处调制正好接上
+    gust = 0.6 + 0.4 * np.sin(2 * np.pi * t / 8 * 2 + 0.7) * np.sin(2 * np.pi * t / 8 * 3 + 1.9)
+    brown = np.cumsum(rng.standard_normal(n + SR))
+    brown = hp(brown, 70, 2)[SR:]
+    low = lp(brown, 400, 2)
+    low /= np.abs(low).max()
+    fc = 500 + 450 * (0.5 + 0.5 * np.sin(2 * np.pi * t / 8 * 2))
+    howl = svf(rng.standard_normal(n), fc, q=3.0)
+    howl /= np.abs(howl).max()
+    x = (low * 0.9 + howl * 0.35) * gust
+    # 首尾交叉淡化 1 秒 → 无缝
+    k = SR
+    head, tail = x[:k].copy(), x[-k:].copy()
+    w = np.linspace(0, 1, k)
+    x = x[: n - k]
+    x[:k] = head * w + tail * (1 - w)
+    x = x / np.abs(x).max() * 0.6
+    return x
+
+
+SFX.update({'fw_launch': (gen_fw_launch, 3), 'firework_big': (gen_firework_big, 2), 'sparkle': (gen_sparkle, 3), 'flutter': (gen_flutter, 2), 'wind_loop': (gen_wind_loop, 1)})
+
+
+def render_once(s, rt60=2.0, master_rms=-19.0, tail=3.0):
+    """一次性的曲子（不循环）：混音同 Song.render，但余音接在后面、不卷回开头；末尾淡出"""
+    total = len(next(iter(s.tracks.values()))[0])
+    dry = np.zeros((2, total))
+    send = np.zeros(total)
+    for name, (buf, pan, gain, rev) in s.tracks.items():
+        l, r = np.cos((pan + 1) * np.pi / 4), np.sin((pan + 1) * np.pi / 4)
+        dry[0] += buf * gain * l
+        dry[1] += buf * gain * r
+        send += buf * gain * rev
+    irl, irr = room_ir(rt60, 3.0, 21, stereo=True, bright=4500)
+    out = dry + np.stack([signal.fftconvolve(send, irl)[:total], signal.fftconvolve(send, irr)[:total]]) * 0.55
+    n = min(total, int((s.length + tail) * SR))
+    out = out[:, :n]
+    mono = np.abs(out).max(axis=0)
+    envl = signal.filtfilt(*signal.butter(1, 3, fs=SR), mono)
+    rms = np.sqrt(np.mean(out[:, : int(s.length * SR)] ** 2))
+    thr = rms * 2.4
+    out *= np.where(envl > thr, (thr / np.maximum(envl, 1e-9)) ** 0.5, 1.0)
+    rms = np.sqrt(np.mean(out[:, : int(s.length * SR)] ** 2))
+    out *= 10 ** (master_rms / 20) / rms
+    pk = np.abs(out).max()
+    if pk > 0.89:
+        out *= 0.89 / pk
+    f = int(tail * 0.8 * SR)
+    out[:, -f:] *= np.linspace(1, 0, f) ** 2
+    return out
+
+
+def cymbal(vel, rng, dur=2.2):
+    """轻的吊镲（不刺：高通噪声 + 几组高频模态，衰减慢）"""
+    n = int(dur * SR)
+    x = hp(rng.standard_normal(n), 5000, 2) * env(n, 0.003, 0.5) * 0.35
+    x += modal(dur, [(3150, 0.1, 0.9), (4420, 0.08, 0.7), (5870, 0.06, 0.5)], rng)
+    return lp(x, 9000, 1) * vel * 0.5
+
+
+def make_finale_build():
+    """结局铺垫（12-13，帅旗倒下 → 第一朵烟花炸开前）：低音鼓滚越来越密 + 弦乐从 D 小调慢慢推到属和弦 A，
+       约 5 秒推到顶，之后一直停在属和弦上“悬着”（第一朵烟花在 5～7.5 秒之间炸开，什么时候切都不突兀）。
+       开头 3 秒压得很轻：让王城晃、塌的声音在前面"""
+    s = Song('finale_build', 60, 3, 81)
+    s.length = 9.0          # 按秒排（一拍 = 1 秒），总长 9 秒
+    r = s.rng
+    for sym, b0, nb in (('Dm', 0, 2), ('Bb', 2, 2), ('A', 4, 5)):
+        root, q = chord(sym)
+        fs = [midi(50 + ((root - 50) % 12) + iv) for iv in q] + [midi(38 + ((root - 38) % 12))]
+        s.add('pad', pad(fs, 0.35 + 0.15 * b0 / 4, r, nb * 1.0 + 0.4), 0, b0)
+        s.add('bass', bass(midi(38 + ((root - 38) % 12)), 0.5 + 0.1 * b0 / 4, r, nb * 1.0), 0, b0)
+    tt = 0.3
+    while tt < 8.8:
+        k = min(1.0, tt / 5.0)
+        rate = 3 + 11 * k * k
+        v = 0.15 + 0.6 * k ** 1.5
+        put(s.tr('drum'), drum_low(v * r.uniform(0.85, 1.0), r), tt)
+        tt += 1.0 / rate * r.uniform(0.92, 1.08)
+    for b in (4.0, 4.5, 5.0, 5.5, 6.0, 7.0, 8.0):
+        s.add('tamb', cymbal(0.25 if b > 5 else 0.12 + 0.05 * (b - 4) * 2, r, 2.0), 0, b)
+    s.tracks['pad'][1:] = [0.0, 0.8, 0.5]
+    s.tracks['bass'][1:] = [0.0, 0.8, 0.1]
+    s.tracks['drum'][1:] = [0.0, 0.75, 0.25]
+    s.tracks['tamb'][1:] = [0.2, 0.5, 0.4]
+    return render_once(s, rt60=2.2, master_rms=-21, tail=1.0)
+
+
+def make_finale():
+    """结局烟花段（12-13）：从第一朵烟花炸开那一刻起播，和烟花节对拍（120 拍，一小节 2 秒）：
+       0 s 全体重音 + 吊镲（开场齐射）→ 0～7.5 s D 大调欢庆（马林巴琶音 + 手鼓 + 铃鼓 + 木笛号角动机）
+       → 7.5 s 加花 → 8～11 s 高潮（鼓点加倍、旋律到最高、IV-V 往上推，最后一拍停在属和弦上鼓滚）
+       → 11 s（金柳炸开）最后一个 D 大和弦 + 一串往下落的铃音（金柳垂下来）→ 慢慢散去，交给天亮的结局曲（G 大调）。
+       D 小调的最后一战 → 同主音大调的胜利，再到 G 大调的天亮（D 是 G 的属音，接得顺）"""
+    s = Song('finale', 120, 7, 91)
+    r = s.rng
+    syms = ['D', 'G', 'Bm', 'A', 'G', 'D']
+    for bar in range(4):
+        root, q = chord(['D', 'G', 'Bm', 'A'][bar])
+        notes = sorted(62 + ((root - 62) % 12) + iv for iv in q) + [74 + ((root - 62) % 12)]
+        for k in range(8):
+            s.add('mar', mallet(midi(notes[[0, 1, 2, 3, 2, 1, 2, 3][k] % len(notes)]), 0.5 if k % 2 else 0.62, r, 0.7), bar, k * 0.5)
+        s.add('pad', pad([midi(54 + ((root - 54) % 12) + iv) for iv in q], 0.38, r, s.beat * 4), bar, 0)
+        broot = 38 + ((root - 38) % 12)
+        for b, v in ((0, 0.95), (1.5, 0.55), (2, 0.85), (3.5, 0.5)):
+            s.add('bass', bass(midi(broot + (7 if b == 2 and bar % 2 else 0)), v * 0.8, r, s.beat * 1.4), bar, b)
+        s.add('drum', drum_low(0.95, r), bar, 0)
+        s.add('drum', drum_low(0.65, r), bar, 2.5 if bar % 2 else 2)
+        s.add('drum', drum_slap(0.65, r), bar, 1)
+        s.add('drum', drum_slap(0.65, r), bar, 3)
+        for k in range(8):
+            s.add('shk', shaker(0.55 if k % 2 else 0.8, r), bar, k * 0.5, human=0.005)
+        s.add('tamb', tamb(0.5, r), bar, 1)
+        s.add('tamb', tamb(0.5, r), bar, 3)
+    # 开场重音：两记低鼓叠在一起 + 吊镲 + 满和弦
+    s.add('drum', drum_low(1.0, r), 0, 0, human=0)
+    s.add('drum', drum_low(0.9, r) * 0.8, 0, 0.02, human=0)
+    s.add('cym', cymbal(0.9, r, 3.0), 0, 0, human=0)
+    for k, m in enumerate((50, 57, 62, 66, 69, 74)):
+        s.add('pluck', pluck(midi(m), 0.55, r, 2.4, bright=0.5), 0, k * 0.015, human=0.002)
+    # 木笛号角动机（每小节一句，第 4 小节往上走）
+    fan = [[(0, 0.5, 74), (0.5, 0.5, 78), (1, 1, 81), (2, 1.5, 78), (3.5, 0.5, 74)],
+              [(0, 1, 79), (1, 0.5, 78), (1.5, 0.5, 76), (2, 2, 74)],
+              [(0, 0.5, 78), (0.5, 0.5, 79), (1, 1, 81), (2, 1, 83), (3, 1, 81)],
+              [(0, 1, 81), (1, 1, 83), (2, 1, 85), (3, 0.5, 86), (3.5, 0.5, 88)]]
+    for bar, phrase in enumerate(fan):
+        for b, L, m in phrase:
+            s.add('flute', flute(midi(m), 0.6, r, L * s.beat * 0.92), bar, b)
+    # 第 4 小节最后一拍：手鼓加花进高潮
+    for k in range(8):
+        s.add('drum', drum_slap(0.4 + 0.06 * k, r), 3, 2 + k * 0.25)
+    # 高潮（第 5 小节，8～10 s）：G → A，鼓点加倍
+    for half, sym in ((0, 'G'), (2, 'A')):
+        root, q = chord(sym)
+        notes = sorted(62 + ((root - 62) % 12) + iv for iv in q) + [74 + ((root - 62) % 12), 78 + ((root - 62) % 12)]
+        for k in range(8):
+            s.add('mar', mallet(midi(notes[k % len(notes)]), 0.55 + 0.04 * k, r, 0.5), 4, half + k * 0.25)
+        s.add('pad', pad([midi(54 + ((root - 54) % 12) + iv) for iv in q], 0.5, r, s.beat * 2), 4, half)
+        s.add('bass', bass(midi(43 + ((root - 43) % 12)), 0.9, r, s.beat * 1.8), 4, half)
+    for k in range(8):
+        s.add('drum', drum_low(0.6 + 0.04 * k, r), 4, k * 0.5)
+        s.add('drum', drum_slap(0.5 + 0.04 * k, r), 4, k * 0.5 + 0.25)
+        s.add('tamb', tamb(0.45, r), 4, k * 0.5 + 0.25)
+    s.add('flute', flute(midi(86), 0.65, r, s.beat * 3.6), 4, 0)
+    # 10～11 s：停在属和弦 A 上再推一拍（鼓滚 + 马林巴颤音），等金柳
+    root, q = chord('A')
+    for k in range(8):
+        s.add('drum', drum_low(0.6 + 0.05 * k, r), 5, k * 0.25)
+        s.add('mar', mallet(midi(69 + [0, 4, 7, 12][k % 4]), 0.6 + 0.03 * k, r, 0.4), 5, k * 0.25)
+    s.add('pad', pad([midi(57), midi(61), midi(64), midi(69)], 0.55, r, s.beat * 2), 5, 0)
+    s.add('bass', bass(midi(45), 0.9, r, s.beat * 2), 5, 0)
+    # 11 s（= 金柳炸开）：最后的 D 大和弦 + 往下落的铃音
+    s.add('drum', drum_low(1.0, r), 5, 2, human=0)
+    s.add('cym', cymbal(0.7, r, 4.0), 5, 2, human=0)
+    s.add('pad', pad([midi(m) for m in (50, 57, 62, 66, 69)], 0.6, r, 4.2), 5, 2)
+    s.add('bass', bass(midi(38), 0.9, r, 4.0), 5, 2)
+    s.add('flute', flute(midi(81), 0.55, r, 2.6), 5, 2)
+    fall = [98, 95, 93, 90, 88, 86, 83, 81, 78, 76, 74, 71, 69]
+    tt = 0.15
+    for k, m in enumerate(fall):
+        s.add('kal', kalimba(midi(m), 0.55 - 0.02 * k, r, 1.6), 5, 2 + tt / s.beat)
+        tt += 0.12 + 0.012 * k
+    mix = {'mar': (0.3, 0.75, 0.22), 'bass': (0.0, 0.85, 0.06), 'drum': (0.0, 0.75, 0.14), 'shk': (0.45, 0.35, 0.15), 'tamb': (-0.45, 0.4, 0.2),
+           'pad': (0.0, 0.5, 0.5), 'flute': (0.15, 0.75, 0.35), 'kal': (-0.2, 0.8, 0.45), 'cym': (0.25, 0.6, 0.35), 'pluck': (-0.3, 0.7, 0.3)}
+    for k, v in mix.items():
+        if k in s.tracks:
+            s.tracks[k][1:] = list(v)
+    return render_once(s, rt60=2.2, master_rms=-18.5, tail=4.0)
+
+
+MUSIC = {'title': make_title, 'tod0': make_tod0, 'tod1': make_tod1, 'tod2': make_tod2, 'tod3': make_tod3, 'tod4': make_tod4, 'tod5': make_tod5, 'ending': make_ending, 'finale_build': make_finale_build, 'finale': make_finale}
 
 
 # ─────────────────────────────────────────── 检查 / 输出

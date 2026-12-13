@@ -250,6 +250,7 @@ namespace PaperSiege
         System.Collections.IEnumerator Ending()
         {
             ending = true;
+            Music.EndingBegin();   // 12-13：对战曲淡出 → 结局铺垫（鼓滚 + 弦乐推到属和弦）→ 第一朵烟花炸开时起烟花段 → 天亮接结局曲
             if (!preview) Progress.Cleared = true;
             if (sky) { arena.CeilingSkyRect(out var rc, out var rh); sky.Ending(4.6f, 13f, 4.2f, rc, rh); }   // 4.2 s 天窗开始扩开、4.6 s 烟花节开场齐射
             var e = arena.enemy;
@@ -362,6 +363,7 @@ namespace PaperSiege
             float rise = UnityEngine.Random.Range(0.04f, 0.08f) * (king ? 1.6f : 1f), dur = king ? 1.6f : 1.1f;
             var drift = Vector3.ProjectOnPlane(UnityEngine.Random.onUnitSphere, Vector3.up) * 0.03f + arena.forward * 0.02f;
             Fx.Sparkle(b.WorldBounds.center, new Color(1f, 0.86f, 0.55f), U * 0.5f);
+            Sfx.Sparkle(b.WorldBounds.center);   // 12-13：化成光点时轻轻一串叮
             for (float t = 0; t < dur && b; t += Time.deltaTime)
             {
                 float k = t / dur, e = Mathf.SmoothStep(0, 1, k);
@@ -378,6 +380,7 @@ namespace PaperSiege
             if (!tr) yield break;
             var p0 = tr.position; var s0 = tr.localScale;
             Fx.Dust(p0 + Vector3.up * size * 0.3f, size * 0.25f, 10);
+            Sfx.Sparkle(p0 + Vector3.up * size * 0.3f);
             for (float t = 0; t < 1.4f && tr; t += Time.deltaTime)
             {
                 float k = t / 1.4f;
