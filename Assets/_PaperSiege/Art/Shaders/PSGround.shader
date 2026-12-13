@@ -29,6 +29,7 @@ Shader "PaperSiege/Ground"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
+            #pragma shader_feature_local_fragment _ _PS_FLOORCLIP
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -40,7 +41,7 @@ Shader "PaperSiege/Ground"
                 half _Ambient;
                 float4 _Cap, _FieldOfs;
             CBUFFER_END
-            half4 _PSHaze; float4 _PSHazeRange;
+            half4 _PSHaze; float4 _PSHazeRange; float _PSFloorClip;
             struct A { float4 pos : POSITION; float3 n : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct V { float4 pos : SV_POSITION; float3 wp : TEXCOORD0; float2 lp : TEXCOORD1; half3 n : TEXCOORD2; half3 amb : TEXCOORD3; UNITY_VERTEX_OUTPUT_STEREO };
             V vert(A a)
@@ -54,6 +55,9 @@ Shader "PaperSiege/Ground"
             half4 frag(V i) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                #ifdef _PS_FLOORCLIP
+                clip(i.wp.y - _PSFloorClip + 0.003);
+                #endif
                 float dist = distance(i.wp, _WorldSpaceCameraPos);
                 float2 fuv = i.lp * _FieldOfs.z / 64.0 + 0.5 + _FieldOfs.xy;
                 half4 f = SAMPLE_TEXTURE2D(_Field, sampler_Field, fuv);
@@ -76,6 +80,9 @@ Shader "PaperSiege/Ground"
                 c *= 1.0h + d * 0.16h;                                                        // 每一笔自己的明暗
                 c = lerp(c, _Ink.rgb, dab.g * nearK * (1 - road) * 0.55h);                     // 草叶短线
                 half3 N = normalize(i.n);
+                // 12-12：陡面（草皮下翻的边）画成深褐色泥土 → 石缝里看到的是草皮下一层厚土，不是一块布的边（用户：平台别像桌布）
+                half side = smoothstep(0.45h, 0.75h, 1.0h - saturate(N.y));
+                c = lerp(c, _Dirt.rgb * (0.42h + d * 0.12h), side);
                 Light ml = GetMainLight(TransformWorldToShadowCoord(i.wp));
                 half k = smoothstep(0.26h, 0.58h, dot(N, ml.direction) * 0.5h + 0.5h) * ml.shadowAttenuation;
                 half blob = smoothstep(0.25h, 0.25h + 0.12h, f.a * inMap + d * 0.20h * step(0.02h, f.a));   // 树影：边缘也是笔触

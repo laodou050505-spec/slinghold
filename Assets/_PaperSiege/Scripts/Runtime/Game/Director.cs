@@ -88,6 +88,8 @@ namespace PaperSiege
             Progress.Migrate();   // 10 关 → 18 关的老存档
             Music.Build(this);
             gameObject.AddComponent<HandLostHint>();   // 两手跟丢 2.5 秒 → 提示把手抬到眼前
+            gameObject.AddComponent<Secrets>();        // 12-12 彩蛋（天上开花 / 五花齐放 / 流星许愿 / 三连中礼花 / 拍拍帅旗）
+            gameObject.AddComponent<SafetyHint>();     // 12-12 沉浸模式：提醒确认安全边界（每次启动一次）
             gameObject.AddComponent<FocusPause>();     // 摘头显 / 系统菜单 → 冻结对局
             gameObject.AddComponent<PauseMenu>();      // 对局中的“暂停”木签 + 暂停板（继续 / 重来 / 回标题 + 手势速查小木牌）
             MRRig.Recentered += OnRecentered;
@@ -210,6 +212,7 @@ namespace PaperSiege
             HintTag.HideAll();
             if (win) { Progress.SetStars(levelIndex, ResultBoard.Score(this, true)); if (levelIndex + 1 > Progress.Unlocked) Progress.Unlocked = levelIndex + 1; }
             if (win && levelIndex == Levels.Count - 1) { StartCoroutine(Ending()); return; }
+            if (win && Progress.Immersive) StartCoroutine(ImmersiveWin());
             StartCoroutine(ShowResult(win));
             Debug.Log($"[PaperSiege] 第 {levelIndex + 1} 关 {(win ? "胜" : "负")}  我方完整度 {arena.mine.Integrity:0.00} 敌方 {arena.enemy.Integrity:0.00}  射 {stats.shots} 挡 {stats.blocked} 接 {stats.caught}");
         }
@@ -363,6 +366,30 @@ namespace PaperSiege
                 yield return null;
             }
             if (tr) { tr.localScale = s0; tr.gameObject.SetActive(false); }
+        }
+
+        /// <summary>
+        /// 12-12 沉浸模式每关胜利（和真实房间模式不同）：敌城一倒，后面林子里的鸟群被惊起、往远处飞；
+        /// 山谷里升起烟花（SkyDome.LevelShow）；倒下的积木静下来后，从帅旗那边往外一块块飘起、化成金色光点散掉。
+        /// （输了的演出在 SkyDome.UpdateStorm：风暴云压过来、草被狂风吹倒。）
+        /// </summary>
+        System.Collections.IEnumerator ImmersiveWin()
+        {
+            var e = arena.enemy;
+            if (!e) yield break;
+            var c = e.transform.position;
+            yield return new WaitForSeconds(0.35f);
+            ScatterBirds.Launch(new Vector3(c.x, 0f, c.z) + arena.forward * 6.5f, arena.forward, 14);
+            yield return new WaitForSeconds(1.6f);
+            float U = e.unit;
+            var rest = e.blocks.FindAll(b => b && !b.Dead && b.gameObject.activeInHierarchy);
+            rest.Sort((x, y) => Vector3.Distance(x.transform.position, c).CompareTo(Vector3.Distance(y.transform.position, c)));
+            for (int i = 0; i < rest.Count; i++)
+            {
+                if (phase != Phase.Won) yield break;   // 已经点了下一关 / 重来
+                if (rest[i]) StartCoroutine(Disperse(rest[i], U, rest[i] == e.king));
+                yield return new WaitForSeconds(2.4f / Mathf.Max(1, rest.Count));
+            }
         }
 
         System.Collections.IEnumerator ShowResult(bool win)

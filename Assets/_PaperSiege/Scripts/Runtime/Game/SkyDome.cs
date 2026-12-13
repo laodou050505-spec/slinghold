@@ -30,6 +30,16 @@ namespace PaperSiege
             new() { zenith = H("17203f"), horizon = H("3c3a66"), sun = H("f2eeff"), cloud = H("4b507a"), cloudShade = H("242845"), light = H("d2d5ff"), ambient = H("989ec2"), sunElev = 44, sunAz = 20, sunSize = 0.035f, cover = 0.2f, stars = 1, moon = 1, lightI = 0.8f },        // 烟火夜（同上调亮；烟花炸开时再亮一下，见 Flash）
         };
 
+        // 12-12 沉浸模式另一张表：白天四档照用；夜里没有真实房间的灯 → 月光冷、弱（约白天四成）、环境光压暗，
+        // 积木和草地看得清但确实是夜；月亮压低到 24～26°（平视就在视野上沿，不用抬头找）。暖色的光点交给孔明灯 / 萤火虫（NightLife）。
+        public static readonly Look[] ImmTimes =
+        {
+            Times[0], Times[1], Times[2], Times[3],
+            new() { zenith = H("131b37"), horizon = H("3a4170"), sun = H("eef0ff"), cloud = H("454c76"), cloudShade = H("1d2240"), light = H("aab8ff"), ambient = H("5f6994"), sunElev = 24, sunAz = -28, sunSize = 0.05f, cover = 0.3f, stars = 1, moon = 1, lightI = 0.52f },   // 入夜
+            new() { zenith = H("0f1736"), horizon = H("34305e"), sun = H("f4f0ff"), cloud = H("3e4372"), cloudShade = H("1a1d3a"), light = H("b2b6ff"), ambient = H("5b6090"), sunElev = 26, sunAz = 24, sunSize = 0.045f, cover = 0.2f, stars = 1, moon = 1, lightI = 0.5f },    // 烟火夜
+        };
+        static Look[] Table => Progress.Immersive ? ImmTimes : Times;
+
         static Color H(string h) => Palette.Hex(h);
 
         public Director d;
@@ -219,8 +229,111 @@ namespace PaperSiege
         }
 
         // 烟花炸开时照亮一下积木（炸开比升空晚 0.4 秒）
-        static Color flashColor; static float flashAt = -99f;
-        public static void Flash(Color c) { flashColor = c; flashAt = Time.time + 0.4f; }
+        static Color flashColor; static float flashAt = -99f; static Vector3 flashPos = new(0, 20, 20);
+        /// <summary>烟花炸开时照亮：delay 秒后（火球升空的时间）在 at 处一闪，积木和天空（PSSky 的 _FwFlash）都被照亮</summary>
+        public static void Flash(Color c, float delay = 0.4f, Vector3? at = null) { flashColor = c; flashAt = Time.time + delay; if (at.HasValue) { flashPos = at.Value; BirdFlock.Startle(at.Value, delay); } }
+
+        /// <summary>
+        /// 放一朵烟花。混合现实：照原样从炸点下方蹿上来；沉浸模式：火球从炸点更远处的山谷里（远山背后、地面以下）升上来，
+        /// 升空时间按距离算（约 16 m/s），看起来就是远处真放的烟花，而不是凭空出现在城头上
+        /// </summary>
+        bool Fire(Vector3 p, Color c, Fx.FwKind k, float s, float rise, bool snd = true)
+        {
+            if (!Progress.Immersive) return Fx.Firework(p, c, k, s, rise, snd);
+            var head = d && d.head ? d.head.transform.position : Vector3.up * 1.5f;
+            var h = p - head; h.y = 0; var dir = h.sqrMagnitude > 1f ? h.normalized : Vector3.forward;
+            var from = p + dir * Random.Range(3f, 9f) + Vector3.Cross(Vector3.up, dir) * Random.Range(-3f, 3f);
+            from.y = -2f;
+            float len = Vector3.Distance(from, p);
+            return Fx.Firework(p, c, k, s, Mathf.Clamp(len / 16f, 1.4f, 2.6f), snd, from);
+        }
+        bool Fire(Vector3 p, Color c) => Fire(p, c, Fx.FwKind.Chrysanthemum, 0.75f, 0.4f);
+        // ───── 12-12 彩蛋用（Secrets）
+        /// <summary>房间模式：从眼睛看过去、穿过天窗的一点（near 的水平位置先夹进天窗里），离眼睛 dist 米、至少高出天花板 2 米</summary>
+        Vector3 ThroughLid(Vector3 near, float dist)
+        {
+            var head = d && d.head ? d.head.transform.position : Vector3.up * 1.5f;
+            var rel = near - lidCenter;
+            float x = Mathf.Clamp(Vector3.Dot(rel, lidRight), -lidHalf.x * 0.8f, lidHalf.x * 0.8f), z = Mathf.Clamp(Vector3.Dot(rel, lidFwd), -lidHalf.y * 0.8f, lidHalf.y * 0.8f);
+            var dir = (LidPoint(x, z) - head).normalized;
+            if (dir.y < 0.15f) return SkyPoint();
+            var q = head + dir * dist; q.y = Mathf.Max(q.y, lidCeil + 2f);
+            return q;
+        }
+
+        /// <summary>天上开花：弹在 apex 到顶 → 从那里窜上去炸开。房间模式天窗没开时不算</summary>
+        public bool Bloom(Vector3 apex, Color c, Fx.FwKind k)
+        {
+            if (!Progress.Immersive && open < 0.9f) return false;
+            Vector3 p;
+            if (Progress.Immersive)
+            {
+                var fwd = d.arena ? d.arena.forward : Vector3.forward;
+                p = apex + Vector3.up * Random.Range(4.5f, 5.5f) + fwd * 1.5f;
+            }
+            else p = ThroughLid(apex, 9f);
+            bool ok = Fx.Firework(p, c, k, 0.8f, 0.5f, true, apex);
+            if (ok) Flash(c, 0.5f, p);
+            return ok;
+        }
+
+        /// <summary>三连中礼花：从敌方山岩那边升起一朵金色牡丹</summary>
+        public void Salute(Vector3 enemyPos)
+        {
+            var from = enemyPos + Vector3.up * 0.3f;
+            var fwd = d.arena ? d.arena.forward : Vector3.forward;
+            var p = Progress.Immersive ? enemyPos + Vector3.up * Random.Range(7f, 9f) + fwd * 2.5f : ThroughLid(enemyPos + Vector3.up, 9f);
+            if (!Progress.Immersive && open < 0.9f) return;
+            if (Fx.Firework(p, new Color(1f, 0.82f, 0.45f), Fx.FwKind.Peony, 0.85f, 0.9f, true, from)) Flash(new Color(1f, 0.82f, 0.45f), 0.9f, p);
+        }
+
+        /// <summary>五花齐放：五朵并排在天上炸开（i = -2..2 左到右）</summary>
+        public void FireShow(Color c, Fx.FwKind k, int i)
+        {
+            float U = Progress.Immersive ? Spread : Mathf.Max(0.3f, lidHalf.x) / 3f;
+            Fire(SkyCenter() + lidRight * i * 1.4f * U + Vector3.up * (2 - Mathf.Abs(i)) * 0.4f * U, c, k, 1.1f, 0.7f, i == 0);
+        }
+        Vector3 SkyCenter()
+        {
+            if (Progress.Immersive) { var head = d.head ? d.head.transform.position : Vector3.up * 1.5f; var fwd = d.arena ? d.arena.forward : Vector3.forward; var p = head + fwd * 55f; p.y = 32f; return p; }
+            return ThroughLid(lidCenter, 9f);
+        }
+
+        /// <summary>流星的起止点（夜里）。沉浸：前方天上一道 30～45 m 长的斜线；房间模式：天窗上方横穿过去（天窗没开就没有）</summary>
+        public bool MeteorPath(out Vector3 a, out Vector3 b)
+        {
+            a = b = default;
+            var head = d && d.head ? d.head.transform.position : Vector3.up * 1.5f;
+            var fwd = d && d.arena ? d.arena.forward : Vector3.forward; var right = Vector3.Cross(Vector3.up, fwd);
+            float s = Random.value < 0.5f ? -1f : 1f;
+            if (Progress.Immersive)
+            {
+                var dir = Quaternion.AngleAxis(Random.Range(-55f, 55f), Vector3.up) * fwd;
+                var mid = head + dir * 70f; mid.y = head.y + Random.Range(30f, 48f);
+                var along = (right * s + Vector3.down * Random.Range(0.25f, 0.5f)).normalized * Random.Range(15f, 22f);
+                a = mid - along; b = mid + along;
+                return true;
+            }
+            if (open < 0.9f) return false;
+            var c = lidCenter + Vector3.up * 4f + lidFwd * Random.Range(-0.3f, 0.5f) * lidHalf.y;
+            var span = lidRight * s * (lidHalf.x * 2.6f + 1.5f) + Vector3.down * 1.2f;
+            a = c - span * 0.5f; b = c + span * 0.5f;
+            return true;
+        }
+
+        /// <summary>扇形连发等“一排排开”的间距：沉浸模式炸点远了 5 倍，间距也跟着大</summary>
+        static float Spread => Progress.Immersive ? 5.5f : 1f;
+
+        /// <summary>沉浸模式的炸点：前方 ±78°、45～65 m 外（近一圈远山那里），离地 26～44 m</summary>
+        Vector3 FarPoint()
+        {
+            var head = d && d.head ? d.head.transform.position : Vector3.up * 1.5f;
+            var fwd = d && d.arena ? d.arena.forward : lidFwd; fwd.y = 0; fwd = fwd.sqrMagnitude > 0.01f ? fwd.normalized : Vector3.forward;
+            var dir = Quaternion.AngleAxis(Random.Range(-78f, 78f), Vector3.up) * fwd;
+            var p = head + dir * Random.Range(45f, 65f);
+            p.y = Random.Range(26f, 44f);
+            return p;
+        }
 
         Vector3 lidCenter, lidFwd = Vector3.forward, lidRight = Vector3.right; float lidCeil = 2.5f; Vector2 lidHalf = Vector2.one;
         float idleFw;
@@ -235,6 +348,7 @@ namespace PaperSiege
         /// </summary>
         Vector3 ShowPoint()
         {
+            if (Progress.Immersive) return FarPoint();
             var head = d && d.head ? d.head.transform.position : Vector3.up * 1.5f;
             for (int k = 0; k < 16; k++)
             {
@@ -252,6 +366,7 @@ namespace PaperSiege
         /// <summary>天上一个炸点：先在开口里取一点，再沿视线往外推 4～6 米 × far（烟花节用 far 1.5：更远更高、看着更大）</summary>
         Vector3 SkyPoint(float far)
         {
+            if (Progress.Immersive) return FarPoint();
             var head = d.head ? d.head.transform.position : Vector3.up * 1.5f;
             // 平时只在天窗前半段；结局开口铺满天花板后，整片天花板上哪儿都可能炸开（头顶正上方也有）
             var p = Expanded
@@ -302,7 +417,7 @@ namespace PaperSiege
             if (win)
             {
                 todTo = Mathf.Min(Times.Length - 1, tod + 0.35f);   // 天色往下一个时段走一小步
-                fw = StartCoroutine(Fireworks(6f));
+                fw = StartCoroutine(LevelShow(Mathf.RoundToInt(tod)));
             }
             else { openTarget = 0f; crack = 0f; }   // 输：木板一条条合回来
         }
@@ -358,7 +473,7 @@ namespace PaperSiege
             // ① 开场齐射
             for (int i = 0; i < 5; i++)
             {
-                Fx.Firework(ShowPoint(), Fest(), i % 2 == 0 ? Fx.FwKind.Chrysanthemum : Fx.FwKind.Peony, 1.3f, 1.0f, i == 0);
+                Fire(ShowPoint(), Fest(), i % 2 == 0 ? Fx.FwKind.Chrysanthemum : Fx.FwKind.Peony, 1.3f, 1.0f, i == 0);
                 yield return new WaitForSeconds(0.06f);
             }
             yield return new WaitForSeconds(1.4f);
@@ -375,29 +490,29 @@ namespace PaperSiege
                     var c0 = ShowPoint();
                     for (int i = 0; i < 5; i++)
                     {
-                        var q = c0 + lidRight * side * Mathf.Lerp(-4f, 4f, i / 4f) + Vector3.up * Mathf.Sin(i / 4f * Mathf.PI) * 0.8f;   // 一排拱形
-                        Fx.Firework(q, c, kind, 1.05f, 0.6f, i % 2 == 0);
+                        var q = c0 + lidRight * side * Mathf.Lerp(-4f, 4f, i / 4f) * Spread + Vector3.up * Mathf.Sin(i / 4f * Mathf.PI) * 0.8f * Spread;   // 一排拱形
+                        Fire(q, c, kind, 1.05f, 0.6f, i % 2 == 0);
                         yield return new WaitForSeconds(0.12f);
                     }
                 }
-                Fx.Firework(ShowPoint(), Fest(), AnyKind(), Random.Range(0.95f, 1.3f), Random.Range(0.55f, 0.8f));
-                if (Random.value < 0.6f) Fx.Firework(ShowPoint(), Fest(), AnyKind(), Random.Range(0.85f, 1.15f), Random.Range(0.5f, 0.75f));
+                Fire(ShowPoint(), Fest(), AnyKind(), Random.Range(0.95f, 1.3f), Random.Range(0.55f, 0.8f));
+                if (Random.value < 0.6f) Fire(ShowPoint(), Fest(), AnyKind(), Random.Range(0.85f, 1.15f), Random.Range(0.5f, 0.75f));
                 yield return new WaitForSeconds(Random.Range(0.35f, 0.55f));
             }
             // ③ 高潮
             float climaxEnd = EndingFireworks - 3.2f;
             while (Time.time - T0 < climaxEnd)
             {
-                Fx.Firework(ShowPoint(), Fest(), Random.value < 0.5f ? Fx.FwKind.Peony : Fx.FwKind.Chrysanthemum, Random.Range(1.0f, 1.35f), 0.5f);
+                Fire(ShowPoint(), Fest(), Random.value < 0.5f ? Fx.FwKind.Peony : Fx.FwKind.Chrysanthemum, Random.Range(1.0f, 1.35f), 0.5f);
                 yield return new WaitForSeconds(0.13f);
             }
             // ④ 收尾：一排金柳 + 碎银
             yield return new WaitForSeconds(0.5f);
-            for (int i = 0; i < 8; i++) { Fx.Firework(ShowPoint(), Color.white, Fx.FwKind.Willow, 1.4f, 0.8f, i % 2 == 0); yield return new WaitForSeconds(0.07f); }
+            for (int i = 0; i < 8; i++) { Fire(ShowPoint(), Color.white, Fx.FwKind.Willow, 1.4f, 0.8f, i % 2 == 0); yield return new WaitForSeconds(0.07f); }
             yield return new WaitForSeconds(1.6f);
-            Fx.Firework(ShowPoint(), new Color(0.9f, 0.95f, 1f), Fx.FwKind.Crackle, 1.2f, 0.7f);
+            Fire(ShowPoint(), new Color(0.9f, 0.95f, 1f), Fx.FwKind.Crackle, 1.2f, 0.7f);
             yield return new WaitForSeconds(0.3f);
-            Fx.Firework(ShowPoint(), new Color(1f, 0.8f, 0.5f), Fx.FwKind.Crackle, 1.1f, 0.7f);
+            Fire(ShowPoint(), new Color(1f, 0.8f, 0.5f), Fx.FwKind.Crackle, 1.1f, 0.7f);
         }
 
         IEnumerator ExpandLater(float at, Vector3 c, Vector2 h) { yield return new WaitForSeconds(at); yield return ExpandRun(c, h, 3.2f); }
@@ -433,12 +548,78 @@ namespace PaperSiege
             }
         }
 
+        // 12-12 每关胜利的小型烟花表演（约 6 秒，两种模式都有；沉浸模式从山谷里升起、在天上远处炸开）。配色跟着这一关的时段走：
+        //   清晨 = 淡金 / 粉 / 银白，上午 = 红 / 蓝 / 金，午后 = 青 / 金 / 珊瑚，黄昏 = 品红 / 金 / 紫，入夜 = 冷蓝 / 淡紫 / 银白，烟火夜 = 全彩
+        static readonly Color[][] TodColors =
+        {
+            new[] { new Color(1f, 0.85f, 0.55f), new Color(1f, 0.62f, 0.62f), new Color(0.95f, 0.95f, 1f) },
+            new[] { new Color(1f, 0.4f, 0.35f), new Color(0.4f, 0.72f, 1f), new Color(1f, 0.84f, 0.35f) },
+            new[] { new Color(0.35f, 0.95f, 0.85f), new Color(1f, 0.76f, 0.35f), new Color(1f, 0.5f, 0.45f) },
+            new[] { new Color(1f, 0.45f, 0.72f), new Color(1f, 0.75f, 0.3f), new Color(0.75f, 0.5f, 1f) },
+            new[] { new Color(0.5f, 0.75f, 1f), new Color(0.8f, 0.58f, 1f), new Color(0.95f, 0.95f, 1f) },
+            FestColors,
+        };
+
+        IEnumerator LevelShow(int t)
+        {
+            var pal = TodColors[Mathf.Clamp(t, 0, TodColors.Length - 1)];
+            Color P(int i) => pal[i % pal.Length];
+            float U = Progress.Immersive ? Spread : Mathf.Max(0.3f, LidHalfSize.x) / 3f;   // 左右间距：沉浸模式铺开在远处天上；房间模式按天窗宽（±3U = 天窗边）
+            // ① 开场：左右对称两朵同色牡丹
+            var c0 = SkyPoint();
+            Fire(c0 - lidRight * 2.2f * U, P(0), Fx.FwKind.Peony, 1.05f, 0.7f);
+            Fire(c0 + lidRight * 2.2f * U, P(0), Fx.FwKind.Peony, 1.05f, 0.7f, false);
+            yield return new WaitForSeconds(1.3f);
+            // ② 一排扇形连发（同色、从一边到另一边）
+            var c1 = SkyPoint(); float side = Random.value < 0.5f ? -1f : 1f;
+            for (int i = 0; i < 4; i++)
+            {
+                Fire(c1 + lidRight * side * Mathf.Lerp(-3f, 3f, i / 3f) * U + Vector3.up * Mathf.Sin(i / 3f * Mathf.PI) * 0.6f * U, P(1), i % 2 == 0 ? Fx.FwKind.Ring : Fx.FwKind.Peony, 0.95f, 0.55f, i % 2 == 0);
+                yield return new WaitForSeconds(0.14f);
+            }
+            yield return new WaitForSeconds(1.0f);
+            // ③ 三朵不同花型
+            var kinds = new[] { Fx.FwKind.Chrysanthemum, Fx.FwKind.Palm, Fx.FwKind.Crossette };
+            for (int i = 0; i < 3; i++) { Fire(SkyPoint(), P(i + 2), kinds[i], Random.Range(0.95f, 1.15f), Random.Range(0.55f, 0.75f)); yield return new WaitForSeconds(Random.Range(0.3f, 0.5f)); }
+            yield return new WaitForSeconds(0.9f);
+            // ④ 收尾：正中一朵大金柳，两边两朵碎银
+            Fire(SkyPoint(), Color.white, Fx.FwKind.Willow, 1.3f, 0.8f);
+            yield return new WaitForSeconds(0.5f);
+            Fire(SkyPoint(), P(2), Fx.FwKind.Crackle, 1.0f, 0.6f, false);
+        }
+
+        // ───── 12-12 沉浸模式输了：风暴压过来（天空的暗云层 _PSStorm + 草被狂风吹倒 _PSGale + 草屑 + 光压暗）。真实房间模式还是盒盖合回来
+        float storm, gale;
+        ParticleSystem gust;
+        void UpdateStorm(float dt)
+        {
+            bool want = Progress.Immersive && d.phase == Director.Phase.Lost;
+            storm = Mathf.MoveTowards(storm, want ? 1f : 0f, dt / (want ? 7f : 2.5f));
+            float gk = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.08f, 0.45f, storm));
+            gale = gk * (0.72f + 0.28f * Mathf.Sin(Time.time * 1.25f) * Mathf.Sin(Time.time * 0.53f + 1f));   // 一阵一阵
+            var fwd = d.arena ? d.arena.forward : Vector3.forward;
+            Shader.SetGlobalFloat("_PSStorm", storm);
+            Shader.SetGlobalFloat("_PSGale", Progress.Immersive ? gale : 0f);
+            Shader.SetGlobalVector("_PSGaleDir", -fwd);
+            if (storm > 0.12f && !gust && d.arena)
+            {
+                gust = Fx.Gust(new Vector3(d.arena.tableCenter.x, 0.45f, d.arena.tableCenter.z) + fwd * 4.5f, new Vector3(14f, 0.8f, 11f), -fwd);
+                gust.transform.rotation = Quaternion.LookRotation(fwd);
+                gust.transform.SetParent(transform, true);
+            }
+            if (gust)
+            {
+                var em = gust.emission; em.rateOverTime = 45f * gale;
+                if (storm <= 0f) { Destroy(gust.gameObject, 4f); gust = null; }
+            }
+        }
+
         IEnumerator Fireworks(float dur)
         {
             float t = 0;
             while (t < dur)
             {
-                Fx.Firework(SkyPoint(), Color.HSVToRGB(Random.value, 0.45f, 1f));
+                Fire(SkyPoint(), Color.HSVToRGB(Random.value, 0.45f, 1f));
                 float w = Random.Range(0.25f, 0.6f);
                 t += w;
                 yield return new WaitForSeconds(w);
@@ -465,12 +646,14 @@ namespace PaperSiege
             if (tod > 4.6f && dawn <= 0f && open > 0.9f && d.phase == Director.Phase.Battle && (idleFw -= dt) <= 0f)
             {
                 idleFw = Random.Range(2f, 4f);
-                Fx.Firework(SkyPoint(), Color.HSVToRGB(Random.value, 0.4f, 1f));
+                Fire(SkyPoint(), Color.HSVToRGB(Random.value, 0.4f, 1f));
             }
+            UpdateStorm(dt);
             // 输了天变暗
             float dim = d.phase == Director.Phase.Lost ? 0.45f : 0f;
             Apply(tod, sink, swirl, dim);
             if (dome && d.head) dome.position = d.head.transform.position;
+            if (!night) night = gameObject.AddComponent<NightLife>();
         }
 
         static Look Mix(Look A, Look B, float k)
@@ -489,17 +672,30 @@ namespace PaperSiege
         void Apply(float t, float sinkK, float swirlK, float dim)
         {
             int a0 = Mathf.FloorToInt(t), b0 = Mathf.Min(Times.Length - 1, a0 + 1);
-            var cur = Mix(Times[a0], Times[b0], t - a0);
+            var TT = Table;
+            var cur = Mix(TT[a0], TT[b0], t - a0);
             if (dawn > 0f)
             {
                 // 天亮：月亮 / 星星先淡（前 40%），天色和光随后转到清晨；太阳在东边从地平线下 8° 升到清晨的高度
-                var morning = Times[0];
+                var morning = TT[0];
                 float moonOff = Mathf.Clamp01(dawn / 0.4f);
                 cur = Mix(cur, morning, dawn);
-                cur.moon = Mathf.Lerp(Times[a0].moon, 0f, moonOff); cur.stars = Mathf.Lerp(Times[a0].stars, 0f, moonOff);
+                cur.moon = Mathf.Lerp(TT[a0].moon, 0f, moonOff); cur.stars = Mathf.Lerp(TT[a0].stars, 0f, moonOff);
                 cur.sunAz = morning.sunAz;
                 cur.sunElev = Mathf.Lerp(-8f, morning.sunElev, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.3f, 1f, dawn)));
-                cur.sun = dawn < 0.4f ? Color.Lerp(Times[a0].sun, morning.sun, dawn / 0.4f) : morning.sun;
+                cur.sun = dawn < 0.4f ? Color.Lerp(TT[a0].sun, morning.sun, dawn / 0.4f) : morning.sun;
+            }
+            if (storm > 0f)
+            {
+                float g = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.25f, 0.8f, storm));   // 前沿过了头顶才真正压暗
+                cur.cover = Mathf.Lerp(cur.cover, 0.95f, g);
+                cur.cloud = Color.Lerp(cur.cloud, cur.cloudShade * 0.85f, g * 0.7f);
+                cur.cloudShade *= 1f - 0.3f * g;
+                cur.lightI *= 1f - 0.35f * g;
+                cur.light = Color.Lerp(cur.light, new Color(0.72f, 0.76f, 0.86f), g * 0.6f);
+                cur.ambient *= 1f - 0.2f * g;
+                cur.sunSize *= 1f - 0.8f * g;                                                   // 太阳 / 月亮被云盖住
+                Shader.SetGlobalColor("_PSStormCol", Color.Lerp(TT[a0].cloudShade * 0.55f, new Color(0.2f, 0.21f, 0.25f), 0.55f));   // 乌云：比这个时段的云阴面再深一截
             }
             var A = cur; var B = cur;
             float k = 0f;
@@ -524,12 +720,25 @@ namespace PaperSiege
             sky.SetColor("_CloudColor", L(A.cloud, B.cloud)); sky.SetColor("_CloudShade", L(A.cloudShade, B.cloudShade));
             sky.SetFloat("_CloudCover", F(A.cover, B.cover));
             sky.SetFloat("_Stars", F(A.stars, B.stars)); sky.SetFloat("_Moon", F(A.moon, B.moon));
+            // 烟花的烟：取当前时段的云色（夜里深蓝灰、白天浅灰），输了跟着暗；没星星的时段算白天（多放彩烟）
+            Fx.FwSmoke = Color.Lerp(L(A.cloudShade, B.cloudShade), L(A.cloud, B.cloud), 0.3f) * (1 - dim * 0.4f);
+            Fx.FwDay = F(A.stars, B.stars) < 0.3f;
+            SkyLantern.Night = Mathf.Clamp01(F(A.stars, B.stars) * 1.2f + sinkK * 0.25f);   // 孔明灯：入夜发暖光，白天是纸色
+            // 烟花照亮天空（PSSky）：炸点方向一圈光，0.3 秒衰减
+            {
+                float ft2 = Time.time - flashAt;
+                float fe = ft2 >= 0f && ft2 < 1.5f ? Mathf.Exp(-ft2 / 0.3f) : 0f;
+                var hp0 = d.head ? d.head.transform.position : Vector3.up * 1.5f;
+                var fdir = (flashPos - hp0).normalized;
+                Shader.SetGlobalVector("_FwFlashDir", new Vector4(fdir.x, fdir.y, fdir.z, fe));
+                Shader.SetGlobalColor("_FwFlashCol", Color.Lerp(flashColor, Color.white, 0.3f));
+            }
             sky.SetFloat("_Swirl", swirlK);
             if (d.arena && d.arena.enemy && d.head) sky.SetVector("_SwirlDir", (d.arena.enemy.transform.position + Vector3.up * 1.5f - d.head.transform.position).normalized);
             // 灯光跟着时段（只在天空打开时完全生效：盒盖合着 = 房间原来的光）
             if (sun)
             {
-                float lo = Mathf.SmoothStep(0, 1, open);
+                float lo = Progress.Immersive ? 1f : Mathf.SmoothStep(0, 1, open);   // 沉浸模式没有盒盖：一开局就是户外的光
                 sun.color = Color.Lerp(new Color(1f, 0.95f, 0.86f), L(A.light, B.light) * Color.Lerp(Color.white, warm, sinkK * 0.5f), lo);
                 sun.intensity = Mathf.Lerp(1.2f, F(A.lightI, B.lightI) * (1 - dim * 0.5f), lo);
                 var ld = -sunDir; if (ld.y > -0.35f) ld = new Vector3(ld.x, -0.35f, ld.z).normalized;   // 光别太平（积木阴影太长）
@@ -557,5 +766,6 @@ namespace PaperSiege
         }
 
         public float Open => open;
+        NightLife night;
     }
 }

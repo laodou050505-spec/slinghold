@@ -94,8 +94,8 @@ namespace PaperSiege.EditorTools
             const string D = "Assets/_PaperSiege/Resources/Rock";
             string dst = Path.Combine(Proj, D);
             Directory.CreateDirectory(dst);
-            foreach (var n in new[] { "rock.fbx", "world.fbx" }) File.Copy(Path.Combine(src, n), Path.Combine(dst, n), true);
-            foreach (var n in new[] { "rock_albedo", "rock_mask", "rock_normal", "world_albedo", "world_mask", "world_normal" }) File.Copy(Path.Combine(src, "tex", n + ".png"), Path.Combine(dst, n + ".png"), true);
+            foreach (var n in new[] { "rock.fbx", "world.fbx", "hill.fbx" }) File.Copy(Path.Combine(src, n), Path.Combine(dst, n), true);
+            foreach (var n in new[] { "rock_albedo", "rock_mask", "rock_normal", "world_albedo", "world_mask", "world_normal", "hill_albedo", "hill_mask", "hill_normal" }) File.Copy(Path.Combine(src, "tex", n + ".png"), Path.Combine(dst, n + ".png"), true);
             foreach (var n in new[] { "clouds_mask", "ground_field_mask", "ground_dab_mask" }) File.Copy(Path.Combine(src, "world", n + ".png"), Path.Combine(dst, n + ".png"), true);
             AssetDatabase.Refresh(ImportAssetOptions.ForceUpdate);
             Texture T(string n) => AssetDatabase.LoadAssetAtPath<Texture>($"{D}/{n}.png");
@@ -108,7 +108,7 @@ namespace PaperSiege.EditorTools
                 return m;
             }
             // M_Rock 敌城山岩（3 米外，描边上限放宽一点）；M_World 远处的山 / 石头（描边按像素）；M_Plant 树和草（会随风摆）
-            foreach (var (name, atlas, px, line, sway) in new[] { ("M_Rock", "rock", 1.5f, 0.003f, 0f), ("M_Stone", "rock", 1.5f, 0.02f, 0f), ("M_World", "world", 1.5f, 0.12f, 0f), ("M_Plant", "world", 1.5f, 0.05f, 0.05f), ("M_Grass", "world", 0.9f, 0.0018f, 0.03f) })
+            foreach (var (name, atlas, px, line, sway) in new[] { ("M_Rock", "rock", 1.5f, 0.003f, 0f), ("M_Hill", "hill", 1.5f, 0.0022f, 0f), ("M_Stone", "rock", 1.5f, 0.02f, 0f), ("M_World", "world", 1.5f, 0.12f, 0f), ("M_Plant", "world", 1.5f, 0.05f, 0.05f), ("M_Grass", "world", 0.9f, 0.0018f, 0.03f) })
             {
                 var m = M(name, "PaperSiege/Block");
                 m.SetTexture("_Albedo", T(atlas + "_albedo")); m.SetTexture("_Mask", T(atlas + "_mask")); m.SetTexture("_Normal", T(atlas + "_normal"));
@@ -117,18 +117,30 @@ namespace PaperSiege.EditorTools
                 m.SetFloat("_OutlineMaxWorld", line); m.SetFloat("_OutlineWidth", px); m.SetFloat("_Sway", sway);
                 EditorUtility.SetDirty(m);
             }
-            foreach (var name in new[] { "M_Ground", "M_Turf" })
+            foreach (var name in new[] { "M_Ground", "M_Turf", "M_HillTurf" })
             {
                 var gm = M(name, "PaperSiege/Ground");
                 gm.SetTexture("_Field", T("ground_field_mask")); gm.SetTexture("_Dab", T("ground_dab_mask"));
                 // 颜色写死在这里：材质文件会记住旧值，只改着色器默认值不生效
                 foreach (var (p, hex) in new[] { ("_Mid", "7f8a53"), ("_Dark", "627447"), ("_Light", "929b67"), ("_Dry", "a39458"), ("_Dirt", "9c815a"), ("_Ink", "465535") }) gm.SetColor(p, Palette.Hex(hex));
                 if (name == "M_Turf") { gm.SetVector("_Cap", new Vector4(-0.2f, 0.15f, -0.30f, 1f)); gm.SetVector("_FieldOfs", new Vector4(0.21f, 0.33f, 3.2f, 0)); }   // 城门在平台中心左边 0.2 m；色块缩到岩顶的尺寸
+                if (name == "M_HillTurf") { gm.SetVector("_Cap", new Vector4(0f, 0.1f, -9f, 0f)); gm.SetVector("_FieldOfs", new Vector4(0.62f, 0.18f, 4.0f, 0)); }   // 12-12 我方石山顶：不画土路，色块换一块
                 EditorUtility.SetDirty(gm);
+            }
+            // 12-12 升起用的材质：开 _PS_FLOORCLIP（混合现实里真实地板以下不画），升降时临时换上；放在 Resources 里也保证打包不剥掉这个变体
+            foreach (var name in new[] { "M_Rock", "M_Hill", "M_Turf", "M_HillTurf" })
+            {
+                var b = AssetDatabase.LoadAssetAtPath<Material>($"{D}/{name}.mat");
+                string rp = $"{D}/{name}_Rise.mat";
+                var r = AssetDatabase.LoadAssetAtPath<Material>(rp);
+                if (!r) { r = new Material(b); AssetDatabase.CreateAsset(r, rp); }
+                r.CopyPropertiesFromMaterial(b); r.shader = b.shader;
+                r.EnableKeyword("_PS_FLOORCLIP");
+                EditorUtility.SetDirty(r);
             }
             AssetDatabase.SaveAssets();
             var sb = new System.Text.StringBuilder();
-            foreach (var fb in new[] { "rock", "world" }) foreach (var o in AssetDatabase.LoadAllAssetsAtPath($"{D}/{fb}.fbx"))
+            foreach (var fb in new[] { "rock", "world", "hill" }) foreach (var o in AssetDatabase.LoadAllAssetsAtPath($"{D}/{fb}.fbx"))
                 if (o is Mesh mesh) sb.AppendLine($"{mesh.name} 包围盒 {mesh.bounds.min:F2} ~ {mesh.bounds.max:F2}（米）三角面 {mesh.triangles.Length / 3}");
             return sb.ToString();
         }

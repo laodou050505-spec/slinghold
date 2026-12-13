@@ -87,7 +87,8 @@ namespace PaperSiege
         {
             var d = Director.I;
             if (!d || !sky) return;
-            float target = d.ending ? Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.3f, 0.85f, sky.dawn)) : 0f;
+            // 12-12 沉浸模式不建光柱：没有天窗，太阳自己从远山后面升起来
+            float target = d.ending && !Progress.Immersive ? Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.3f, 0.85f, sky.dawn)) : 0f;
             if (target > 0 && !built) Build(d);
             if (target <= 0 && K <= 0.001f && built) Clear();
             K = Mathf.MoveTowards(K, target, Time.deltaTime * (target > K ? 0.45f : 0.8f));

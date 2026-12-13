@@ -264,7 +264,17 @@ namespace PaperSiege
     public class BirdFlock : MonoBehaviour
     {
         Transform[] birds, lw, rw; float[] phase, rad, hgt;
-        static Mesh wing, body; static Material mat;
+        // 12-12 被烟花惊动：炸点在 45 m 内 → 炸开那一刻起猛扇翅膀、往上蹿、绕圈加速，两三秒后慢慢平复
+        static readonly System.Collections.Generic.List<BirdFlock> flocks = new();
+        float startleAt = -99f, orbit, lift;
+        public static void Startle(Vector3 at, float delay)
+        {
+            foreach (var f in flocks)
+                if (f && Vector3.Distance(f.transform.position + Vector3.up * 11f, at) < 45f) f.startleAt = Time.time + delay;
+        }
+        void OnEnable() => flocks.Add(this);
+        void OnDisable() => flocks.Remove(this);
+        internal static Mesh wing, body; internal static Material mat;
 
         public static void Build(Transform parent)
         {
@@ -300,7 +310,7 @@ namespace PaperSiege
             Update();
         }
 
-        static Transform Part(Transform p, Mesh m)
+        internal static Transform Part(Transform p, Mesh m)
         {
             var g = new GameObject(m.name); g.transform.SetParent(p, false);
             g.AddComponent<MeshFilter>().sharedMesh = m;
@@ -311,20 +321,88 @@ namespace PaperSiege
         void Update()
         {
             // 剪影颜色跟着天色走：始终比地平线暗一截（夜里用固定灰褐色会比天还亮）
+            if (!mat) return;   // 退出运行模式时材质先被销毁
             var hz = Shader.GetGlobalVector("_PSHaze"); mat.SetColor("_BaseColor", new Color(hz.x * 0.16f + 0.006f, hz.y * 0.145f + 0.005f, hz.z * 0.15f + 0.007f).gamma);
+            float ts = Time.time - startleAt;
+            float st = ts >= 0f ? Mathf.Exp(-ts / 1.4f) * Mathf.Clamp01(ts / 0.15f) : 0f;   // 惊动强度
+            orbit += Time.deltaTime * 0.16f * (1f + 2.2f * st);
+            lift = Mathf.Lerp(lift, st * 2.2f, 1f - Mathf.Exp(-Time.deltaTime * 2f));
             for (int i = 0; i < birds.Length; i++)
             {
-                float t = Time.time * 0.16f + phase[i];
-                var p = new Vector3(Mathf.Cos(t) * rad[i] * 1.5f, hgt[i] + Mathf.Sin(t * 1.7f + i) * 0.8f, Mathf.Sin(t) * rad[i]);
+                float t = orbit + phase[i];
+                var p = new Vector3(Mathf.Cos(t) * rad[i] * (1.5f + st * 0.25f), hgt[i] + lift * (0.7f + 0.3f * Mathf.Sin(i * 2.1f)) + Mathf.Sin(t * 1.7f + i) * 0.8f, Mathf.Sin(t) * rad[i] * (1f + st * 0.2f));
                 var dir = new Vector3(-Mathf.Sin(t) * 1.5f, Mathf.Cos(t * 1.7f + i) * 0.12f, Mathf.Cos(t));
                 birds[i].localPosition = p;
                 birds[i].localRotation = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(0, 0, 16f);   // 盘旋时往圈里倾
                 float cyc = Mathf.Repeat(Time.time * 0.23f + i * 0.37f, 1f);
                 float flap = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0f, 0.08f, cyc)) * (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.42f, 0.55f, cyc)));
+                flap = Mathf.Max(flap, Mathf.Clamp01(st * 1.5f));
                 float a = 10f + Mathf.Sin(Time.time * 9f + i * 1.3f) * 32f * flap;
                 rw[i].localRotation = Quaternion.Euler(0, 0, a);
                 lw[i].localRotation = Quaternion.Euler(0, 0, -a); lw[i].localScale = new Vector3(-1, 1, 1);
             }
+        }
+    }
+
+    /// <summary>
+    /// 一群被惊起的鸟（12-12 沉浸模式胜利：敌城一倒，后面林子里的鸟呼啦一下全飞起来）：
+    /// 从林边地面附近一只接一只起飞（相差零点几秒），先猛扇翅膀往上爬，再斜着飞远、越飞越高，飞出 70 m 后自己消失。
+    /// </summary>
+    public class ScatterBirds : MonoBehaviour
+    {
+        struct B { public Transform t, l, r; public Vector3 v; public float delay, flapRate, seed; }
+        B[] bs;
+        float age;
+
+        public static void Launch(Vector3 origin, Vector3 away, int n)
+        {
+            if (!BirdFlock.wing) return;   // 盘旋鸟群还没建（不是沉浸模式）
+            var g = new GameObject("ScatterBirds").AddComponent<ScatterBirds>();
+            g.transform.position = origin;
+            away = Vector3.ProjectOnPlane(away, Vector3.up).normalized;
+            var side = Vector3.Cross(Vector3.up, away);
+            g.bs = new B[n];
+            for (int i = 0; i < n; i++)
+            {
+                var b = new B();
+                b.t = BirdFlock.Part(g.transform, BirdFlock.body); b.l = BirdFlock.Part(b.t, BirdFlock.wing); b.r = BirdFlock.Part(b.t, BirdFlock.wing);
+                b.t.localPosition = side * Random.Range(-4f, 4f) + away * Random.Range(-1.5f, 1.5f) + Vector3.up * Random.Range(0.6f, 2.2f);
+                b.t.localScale = Vector3.one * Random.Range(0.75f, 1.05f);
+                b.v = (away * Random.Range(0.6f, 1.2f) + side * Random.Range(-0.5f, 0.5f)).normalized;
+                b.delay = i * 0.07f + Random.Range(0f, 0.25f);
+                b.flapRate = Random.Range(10f, 13f); b.seed = Random.value * 10f;
+                b.t.gameObject.SetActive(false);
+                g.bs[i] = b;
+            }
+        }
+
+        void Update()
+        {
+            age += Time.deltaTime;
+            bool any = false;
+            for (int i = 0; i < bs.Length; i++)
+            {
+                ref var b = ref bs[i];
+                if (!b.t) continue;
+                float t = age - b.delay;
+                if (t < 0f) { any = true; continue; }
+                if (!b.t.gameObject.activeSelf) b.t.gameObject.SetActive(true);
+                // 起飞 1.2 秒几乎直着往上爬，之后斜着往远处飞、慢慢加速
+                float climb = Mathf.Lerp(3.2f, 1.1f, Mathf.InverseLerp(0f, 1.6f, t));
+                float speed = Mathf.Lerp(1.5f, 7f, Mathf.InverseLerp(0.3f, 3.5f, t));
+                var vel = b.v * speed + Vector3.up * climb + Vector3.up * Mathf.Sin(t * 2f + b.seed) * 0.3f;
+                b.t.position += vel * Time.deltaTime;
+                b.t.rotation = Quaternion.LookRotation(vel.normalized, Vector3.up) * Quaternion.Euler(0, 0, Mathf.Sin(t * 1.3f + b.seed) * 12f);
+                // 起飞时一直猛扇；飞稳了扇几下、滑一阵
+                float cyc = Mathf.Repeat(t * 0.6f + b.seed, 1f);
+                float flap = t < 2f ? 1f : Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0f, 0.08f, cyc)) * (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.5f, 0.62f, cyc)));
+                float a = 10f + Mathf.Sin(t * b.flapRate) * 38f * Mathf.Max(0.15f, flap);
+                b.r.localRotation = Quaternion.Euler(0, 0, a);
+                b.l.localRotation = Quaternion.Euler(0, 0, -a); b.l.localScale = new Vector3(-1, 1, 1);
+                if ((b.t.position - transform.position).magnitude > 70f) { Destroy(b.t.gameObject); continue; }
+                any = true;
+            }
+            if (!any) Destroy(gameObject);
         }
     }
 }

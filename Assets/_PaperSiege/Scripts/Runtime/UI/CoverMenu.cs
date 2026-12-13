@@ -263,13 +263,13 @@ namespace PaperSiege
             page = p;
             string[] keys = p switch
             {
-                Page.Main => new[] { Progress.Cleared ? "从头再来" : Progress.Unlocked == 0 ? "开始游戏" : "继续游戏", "选择关卡", "设置", "退出游戏", null },   // 通关后：从第一关重新打（选关仍全开）
+                Page.Main => new[] { Progress.Cleared ? "从头再来" : Progress.Unlocked == 0 ? "开始游戏" : "继续游戏", "选择关卡", "设置", "退出游戏", SceneKey() },   // 第五块 = 场景（12-12 用户：入口要醒目，不用钻进设置）；通关后：从第一关重新打（选关仍全开）
                 Page.Settings => new[] { "切换语言\nLanguage", Progress.OneHand ? "单手弓" : "双手弓", SceneKey(), SoundKey(), "返回" },
                 _ => new[] { "返回", null, null, null, null },
             };
             System.Action[] acts = p switch
             {
-                Page.Main => new System.Action[] { () => Begin(Progress.Cleared ? 0 : Progress.Unlocked), () => Go(Page.Levels), () => Go(Page.Settings), Quit, null },
+                Page.Main => new System.Action[] { () => Begin(Progress.Cleared ? 0 : Progress.Unlocked), () => Go(Page.Levels), () => Go(Page.Settings), Quit, CycleScene },
                 Page.Settings => new System.Action[] { ToggleLanguage, () => { Progress.OneHand = !Progress.OneHand; tags[1].Retext(Progress.OneHand ? "单手弓" : "双手弓"); }, CycleScene, CycleSound, () => Go(Page.Main) },
                 _ => new System.Action[] { () => Go(Page.Main), null, null, null, null },
             };
@@ -293,7 +293,7 @@ namespace PaperSiege
         void CycleScene()
         {
             Progress.SceneMode = (Progress.SceneMode + 1) % 3;
-            tags[2].Retext(SceneKey());
+            foreach (var t in tags) if (t.Key != null && t.Key.StartsWith("场景：")) t.Retext(SceneKey());   // 主页是第五块、设置页是第三块
             d.arena.ApplySceneMode();
             MRRig.Reapply();
         }

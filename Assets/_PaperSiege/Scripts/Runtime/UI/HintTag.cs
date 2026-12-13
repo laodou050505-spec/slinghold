@@ -16,12 +16,13 @@ namespace PaperSiege
         TextMeshPro text;
         LineRenderer cord;
         Vector3 anchor, anchorGoal;
-        float swing, swingVel, drop = 1f;
+        float swing, swingVel, drop = 1f, pauseK;
         float lean, yaw; Vector3 jitter;   // 每次换牌随机一点：歪一点、转一点、挂的位置错开几厘米（不死板）
         string current = "";
         Coroutine co;
         const float Scale = 3.2f;          // 模型 6×4 cm → 约 19×13 cm
         const float Cord = 0.07f;
+        SkyLantern lantern;
 
         static readonly System.Collections.Generic.List<HintTag> all = new();
         void OnEnable() { if (!all.Contains(this)) all.Add(this); }
@@ -249,15 +250,23 @@ namespace PaperSiege
             var acc = (anchor - prev) / Mathf.Max(1e-3f, Time.deltaTime);
             swingVel += (-swing * 40f - swingVel * 3f) * Time.deltaTime - Vector3.Dot(acc, head.right) * 0.6f * Time.deltaTime;
             swing += swingVel * Time.deltaTime;
-            var lift = Vector3.up * (drop * drop * 0.25f);
+            // 12-12 暂停时往上收起（暂停板右下的场景横木会被它的挂绳穿过）；时间冻住了，用真实时间
+            pauseK = Mathf.MoveTowards(pauseK, Director.I && Director.I.paused ? 1f : 0f, Time.unscaledDeltaTime / 0.3f);
+            float dd = Mathf.Max(drop, pauseK * pauseK * (3f - 2f * pauseK));
+            var lift = Vector3.up * (dd * dd * 0.25f);
             transform.position = anchor + lift;
             var toHead = Vector3.ProjectOnPlane(head.position - transform.position, Vector3.up);
             transform.rotation = Quaternion.LookRotation(-toHead.normalized, Vector3.up) * Quaternion.Euler(0, yaw, 0);
             hang.localRotation = Quaternion.Euler(0, 0, lean + swing * Mathf.Rad2Deg * 0.35f);
-            float a = 1f - drop;
+            float a = 1f - dd;
             text.alpha = a;
-            tag.localScale = Vector3.one * Scale * Mathf.Lerp(0.85f, 1f, a);
-            cord.SetPosition(0, transform.position + Vector3.up * 0.25f);
+            float pk = pauseK * pauseK * (3f - 2f * pauseK);
+            tag.localScale = Vector3.one * Scale * Mathf.Lerp(0.85f, 1f, a) * Mathf.Max(0.001f, 1f - pk);   // 暂停：边往上收边缩没
+            cord.enabled = pk < 0.98f;
+            // 沉浸模式：绳子顶上系一盏小孔明灯（不再是一根线伸进空中就断了）
+            if (Progress.Immersive && !lantern) lantern = SkyLantern.Make(transform, Vector3.up * 0.25f, 0.075f);
+            if (lantern) { lantern.transform.position = transform.position + Vector3.up * 0.25f; lantern.gameObject.SetActive(Progress.Immersive && a > 0.05f); }
+            cord.SetPosition(0, lantern && lantern.gameObject.activeSelf ? lantern.RingPointToward(tag.position) : transform.position + Vector3.up * 0.25f);
             cord.SetPosition(1, tag.position);
         }
     }

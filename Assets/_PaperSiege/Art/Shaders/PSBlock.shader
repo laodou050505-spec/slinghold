@@ -60,19 +60,23 @@ Shader "PaperSiege/Block"
     // 沉浸场景（12-11）：远处融进地平线色。用全局参数、在顶点里算，不用 Unity 自带的雾（不多一倍着色器变体，打包也不会被剥离）。
     // _PSHaze.rgb = 地平线色，a = 最浓多少（混合现实时为 0 = 没有）；_PSHazeRange = 起点、1/(终点−起点)
     half4 _PSHaze; float4 _PSHazeRange;
+    float _PSFloorClip;   // 12-12：混合现实里真实地板（y = 0）以下不画——山岩 / 石山从地里升起时像真的钻出来（沉浸模式设成 −1000）
     half HazeK(float3 wp)
     {
         half k = saturate((distance(wp, _WorldSpaceCameraPos) - _PSHazeRange.x) * _PSHazeRange.y);
         return k * _PSHaze.a;
     }
     // 风：一阵一阵从左往右吹过去；w = 顶点色 A（根部 0、顶上 1）
+    float _PSGale; float4 _PSGaleDir;   // 12-12 输了（沉浸模式）：一阵狂风从敌城那边吹过来，草整片往玩家这边倒
     float3 Sway(float3 wp, half w)
     {
         if (_Sway <= 0) return wp;
         float t = _Time.y;
         float gust = 0.55 + 0.45 * sin(t * 0.5 + wp.x * 0.12);
         float s = sin(t * 1.7 + wp.x * 0.9 + wp.z * 0.7) * 0.7 + sin(t * 3.1 + wp.x * 2.3) * 0.3;
-        wp.xz += float2(1.0, 0.35) * (s * 0.6 + 0.4) * gust * _Sway * w;
+        wp.xz += float2(1.0, 0.35) * (s * 0.6 + 0.4) * gust * _Sway * w * (1.0 + _PSGale * 2.0);
+        wp.xz += _PSGaleDir.xz * _PSGale * w * (0.11 + 0.03 * s);
+        wp.y -= _PSGale * w * 0.035;                                     // 倒下去：顶上跟着矮一点，不是被拉长
         return wp;
     }
 
@@ -131,6 +135,7 @@ Shader "PaperSiege/Block"
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #pragma shader_feature_local_fragment _ _PS_FLOORCLIP
 
             struct A { float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; half4 vc : COLOR; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct V
@@ -166,6 +171,9 @@ Shader "PaperSiege/Block"
             half4 frag(V i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i); UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                #ifdef _PS_FLOORCLIP
+                clip(i.wp.y - _PSFloorClip + 0.003);
+                #endif
                 half4 m; half3 base = BaseColor(i.uv, m);
                 half lineK = m.a * _LineStrength;
                 half3 nt = UnpackNormalScale(SAMPLE_TEXTURE2D(_Normal, sampler_Normal, i.uv), _NormalScale);
@@ -228,9 +236,10 @@ Shader "PaperSiege/Block"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
+            #pragma shader_feature_local_fragment _ _PS_FLOORCLIP
 
             struct A { float4 pos : POSITION; float3 n : NORMAL; half4 vc : COLOR; float3 sn : TEXCOORD3; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct V { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; half fog : TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID UNITY_VERTEX_OUTPUT_STEREO };
+            struct V { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; half fog : TEXCOORD1; float wy : TEXCOORD2; UNITY_VERTEX_INPUT_INSTANCE_ID UNITY_VERTEX_OUTPUT_STEREO };
 
             V vert(A a)
             {
@@ -249,7 +258,7 @@ Shader "PaperSiege/Block"
                 // 12-11 被瞄准：描边加粗到 3.5 像素（世界宽度上限放宽到 6 mm），远处 3 米外的一块也看得清
                 wpx = lerp(wpx, min(3.5, 0.006 / max(1e-7, pxToWorld)), _Aim);
                 cp.xy += dir * (wpx * 2.0 / _ScreenParams.xy) * cp.w;
-                o.pos = cp; o.uv = a.uv;
+                o.pos = cp; o.uv = a.uv; o.wy = wp.y;
                 o.fog = HazeK(wp);
                 return o;
             }
@@ -257,6 +266,9 @@ Shader "PaperSiege/Block"
             half4 frag(V i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i); UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                #ifdef _PS_FLOORCLIP
+                clip(i.wy - _PSFloorClip + 0.003);
+                #endif
                 half4 m; half3 c = LineColor(BaseColor(i.uv, m));
                 c = lerp(c, half3(1.0, 0.86, 0.55), _Aim);   // 被瞄准：暖白色的线
                 c = lerp(c, _PSHaze.rgb, i.fog);

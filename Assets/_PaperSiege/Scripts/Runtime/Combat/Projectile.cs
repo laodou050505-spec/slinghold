@@ -94,7 +94,7 @@ namespace PaperSiege
         public Rigidbody rb;
         public float radius;
         public Transform visual;
-        bool didSplit;
+        bool didSplit, apexDone;
         float spentT;
         GameTuning T => GameTuning.I;
 
@@ -237,6 +237,12 @@ namespace PaperSiege
                 }
             }
             lastPos = pos; hasLast = true;
+            // 12-12 彩蛋“天上开花”：玩家的弹飞到最高点时够高（比桌面高 1.3 m 以上）→ 在天上炸成烟花（Secrets.TryBloom）
+            if (from == Side.Player && !apexDone && rb.linearVelocity.y <= 0f)
+            {
+                apexDone = true;
+                if (Secrets.TryBloom(this)) { Destroy(gameObject); return; }
+            }
             rb.AddForce(Physics.gravity * (T.shotGravity - 1f), ForceMode.Acceleration);   // 自带重力 + 这一项 = 重力 × shotGravity
             if (type == Ammo.Split && !didSplit && rb.linearVelocity.y < 0f) Split();
         }

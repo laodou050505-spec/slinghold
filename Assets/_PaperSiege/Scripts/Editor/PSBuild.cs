@@ -148,7 +148,7 @@ namespace PaperSiege.EditorTools
             var kv = ShaderKeep.Verify();
             if (kv.Contains("仍不对")) return "Failed " + kv;
             // 物理步长 = 1 / 刷新率（每帧正好一次物理，不会这帧两次、下帧一次地不均匀）；落后太多不追（防雪崩式卡顿）
-            Time.fixedDeltaTime = 1f / 72f; Time.maximumDeltaTime = 1f / 30f;
+            Time.fixedDeltaTime = 1f / 90f; Time.maximumDeltaTime = 1f / 30f;
             AssetDatabase.SaveAssets();
             PlayerSettings.productName = ProductNameZh;
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);

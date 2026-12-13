@@ -45,6 +45,8 @@ Shader "PaperSiege/Sky"
                 half _SunSize, _CloudCover, _Stars, _Moon, _Swirl, _Fade;
             CBUFFER_END
             TEXTURE2D(_CloudTex); SAMPLER(sampler_CloudTex);
+            float _PSStorm; float4 _PSStormCol;
+            float4 _FwFlashDir, _FwFlashCol;   // 全局（12-12）：烟花炸开的方向（w = 亮度）和颜色，SkyDome 每帧写
             float _SkyImmersive;   // 全局（12-11）：1 = 沉浸模式，整片天空都画（不再只限天花板开口），地平线以下用地平线色垫底
 
             struct A { float4 pos : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
@@ -99,6 +101,9 @@ Shader "PaperSiege/Sky"
                 float bite = smoothstep(cos(_SunSize * 1.0), cos(_SunSize * 0.85), dot(d, sd2)) * _Moon;
                 col = lerp(col, _SunColor.rgb, saturate(disc - bite));
                 col += _SunColor.rgb * glow * (1 - _Moon * 0.6);
+                // 烟花照亮：炸点方向一圈光，云被照得更亮（下面混云时再乘一次）
+                float fwk = saturate(dot(d, _FwFlashDir.xyz));
+                half3 fwl = _FwFlashCol.rgb * _FwFlashDir.w * (pow(fwk, 5.0) * 0.3 + pow(fwk, 28.0) * 0.45);
                 // 星星（只在天上半球、云少的地方）
                 float2 sp = d.xz / (d.y + 0.35) * 60;
                 float st = step(0.9965, hash(floor(sp))) * smoothstep(0.5, 0.15, length(frac(sp) - 0.5)) * smoothstep(0.05, 0.3, up);
@@ -130,7 +135,22 @@ Shader "PaperSiege/Sky"
                     cc *= 0.93;                                                             // 亮面留一点余量，不要一整片死白
                     cc += _SunColor.rgb * glow * 0.12 * ct.g * (1 - _Moon);
                     col = lerp(col + st * _Stars * (1 - ca2), cc, ca2 * 0.97);
-                    return half4(col, _Fade);
+                    // 12-12 输了（沉浸模式）：一层暗色风暴云从敌城那边的地平线压过来，前沿推过头顶到身后（_PSStorm 0→1）
+                    if (_PSStorm > 0.001)
+                    {
+                        float2 pl = d.xz / (d.y + 0.18);                                   // 天空平面坐标（地平线约 5.5、头顶 0）
+                        float along = dot(pl, normalize(_LidFwd.xz));                      // 正 = 敌城那边
+                        float front = lerp(3.4, -5.0, _PSStorm);                           // 从远山顶上方（约 3）起步，推过头顶到身后
+                        float2 sp2 = pl * 1.1 - normalize(_LidFwd.xz) * _Time.y * 0.05;          // 云团本身也往玩家这边飘
+                        float n2 = fbm(sp2);
+                        half reach = smoothstep(front - 0.9, front + 0.9, along + (n2 - 0.5) * 1.6);   // 前沿是一道参差的云边
+                        half sc = saturate(smoothstep(0.36, 0.56, n2 + 0.1) * reach * smoothstep(0.0, 0.1, up));   // 云团之间留缝
+                        half sh2 = smoothstep(0.4, 0.75, fbm(sp2 * 1.7 + 3.1));
+                        half3 storm = lerp(_PSStormCol.rgb * 0.55, _PSStormCol.rgb * 1.15, sh2);
+                        col = lerp(col, storm, sc * 0.96);
+                        ca2 = max(ca2, sc);
+                    }
+                    return half4(col + fwl * (1 + ca2 * 1.6), _Fade);
                 }
                 float2 cp = d.xz / (d.y + 0.18) * 1.6;
                 // 打转：靠近 _SwirlDir 的地方把采样坐标绕中心转
@@ -148,7 +168,7 @@ Shader "PaperSiege/Sky"
                 float shade = smoothstep(cover + 0.02, cover + 0.22, fbm(cp + float2(0.07, 0.05)));
                 half3 cloud = lerp(_CloudShade.rgb, _CloudColor.rgb, shade);
                 col = lerp(col + st * _Stars * (1 - cl), cloud, cl * 0.92);
-                return half4(col, _Fade * mask);
+                return half4(col + fwl * (1 + cl * 1.6), _Fade * mask);
             }
             ENDHLSL
         }

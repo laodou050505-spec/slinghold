@@ -25,6 +25,7 @@ namespace PaperSiege
         public int earned;
         bool[] got = new bool[3];
         bool finale;
+        SkyLantern lantern;
         const float StickHalf = 0.15f;      // 吊绳绑在横木两端的绑绳处（CV_Stick ±3 格）
         const float FlagX = -0.07f, BtnX = 0.075f;   // 横木上两道绳圈（FBX 导入后 X 反向）
         const float LinkScale = 1.1f;       // 战报木签相对按钮木签（0.82）再放大 → 约 0.9，13 cm 宽的牌子上一行字
@@ -89,6 +90,8 @@ namespace PaperSiege
             stick.AddComponent<MeshFilter>().sharedMesh = CoverMenu.M("CV_Stick") ?? CoverMenu.M("CV_TagArm");
             stick.AddComponent<MeshRenderer>().sharedMaterial = cover;
             cordL = Cord(); cordR = Cord();
+            // 沉浸模式没有天花板：横木两端的绳子收到上方一盏孔明灯底下（12-12）
+            if (Progress.Immersive) lantern = SkyLantern.Make(root, new Vector3(0, 0.3f, 0.01f), 0.14f);
 
             // 小布旗
             string key = finale ? "end" : win ? "win" : d.timeUp ? "time" : "lost";
@@ -130,6 +133,10 @@ namespace PaperSiege
                 st.localScale = Vector3.zero; stars.Add(st);
                 f1.Text(new Vector3(0.012f, -0.022f, 0), new Vector2(0.07f, 0.026f), 0.32f, ink).text = $"{N(Progress.TotalStars)} / {N(Levels.Count * 3)}";
                 links.Add(f1);
+                // 12-12：发现了几个彩蛋（0 个也写：告诉玩家这里面还藏着东西）
+                var f2 = ReportLink.Build(f1.BottomHole, LinkGap, cover, 2, 1f);
+                f2.Text(new Vector3(0, -0.022f, 0), new Vector2(0.112f, 0.028f), 0.32f, ink).text = $"{Loc.T("发现彩蛋")} {N(Secrets.Found)} / {N(Secrets.Count)}";
+                links.Add(f2);
                 return;
             }
             var l0 = ReportLink.Build(hole, LinkGap + 0.016f, cover, 0, LinkScale);   // 和按钮组之间的绳长一点，两组分得开
@@ -206,8 +213,8 @@ namespace PaperSiege
             if (!root) return;
             float ceil = d.arena.ceilingHeight;
             var l = root.TransformPoint(new Vector3(-StickHalf, 0, 0)); var r = root.TransformPoint(new Vector3(StickHalf, 0, 0));
-            cordL.SetPosition(0, l); cordL.SetPosition(1, new Vector3(l.x, ceil, l.z));
-            cordR.SetPosition(0, r); cordR.SetPosition(1, new Vector3(r.x, ceil, r.z));
+            cordL.SetPosition(0, l); cordL.SetPosition(1, lantern ? lantern.RingPointToward(l) : new Vector3(l.x, ceil, l.z));
+            cordR.SetPosition(0, r); cordR.SetPosition(1, lantern ? lantern.RingPointToward(r) : new Vector3(r.x, ceil, r.z));
         }
 
         IEnumerator Open()

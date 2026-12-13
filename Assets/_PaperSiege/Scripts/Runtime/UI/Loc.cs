@@ -42,6 +42,8 @@ namespace PaperSiege
             { "双手弓", "BOW: TWO HANDS" }, { "单手弓", "BOW: ONE HAND" },
             // 12-11 场景模式 / 瞄准与敌城提示
             { "场景：真实房间", "SCENE: YOUR ROOM" }, { "场景：房间调暗", "SCENE: DIMMED ROOM" }, { "场景：沉浸天空", "SCENE: OPEN SKY" },
+            { "看不到真实房间了\n请确认安全边界", "Your room is hidden\ncheck your play boundary" }, { "彩蛋：", "Secret: " }, { "天上开花", "Sky bloom" }, { "五花齐放", "Five blooms" }, { "流星许愿", "Wish on a star" }, { "三连中礼花", "Triple-hit salute" }, { "拍拍帅旗", "Pat your flag" }, { "发现彩蛋", "Secrets found" },
+            { "真实房间", "YOUR ROOM" }, { "房间调暗", "DIMMED" }, { "沉浸天空", "OPEN SKY" }, { "场景", "SCENE" },
             { "瞄准箭头\n松手！", "Aim at the arrow…\nand let go!" },
             { "瞄着的是\n你自己的城", "That's aimed at\nyour own castle" },
             { "那是你的城\n往对面打", "That's your castle —\naim across" },

@@ -136,6 +136,15 @@ namespace PaperSiege
                     if (n >= 2) { b.Extinguish(); d.stats.extinguished++; Sfx.Extinguish(b.transform.position); pats.Remove(b); }
                     break;
                 }
+                // 12-12 彩蛋：没着火的帅旗被手掌往下拍 → 拍拍帅旗（Secrets.PatKing，两下）
+                // 回归查出：原来先判帅旗，着火积木挨着帅旗时拍火被彩蛋截走、火灭不掉 → 灭火优先，这一下没拍到火才算拍帅旗
+                if (!patArmed[s]) continue;
+                var kb = mine.king;
+                if (kb && !kb.Dead && !kb.burning && Vector3.Distance(kb.WorldBounds.ClosestPoint(h.palm), h.palm) < IT.patRadius)
+                {
+                    patArmed[s] = false;
+                    Secrets.PatKing(kb);
+                }
             }
         }
     }

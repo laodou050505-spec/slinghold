@@ -1,0 +1,49 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: M_Turf_Rise
+  m_Shader: {fileID: 4800000, guid: 50eda937318e845c99803ed5884a52cd, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords:
+  - _PS_FLOORCLIP
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _Dab:
+        m_Texture: {fileID: 2800000, guid: bfef241ccabea45ba8cf3c3e205d66cc, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Field:
+        m_Texture: {fileID: 2800000, guid: 4fe03730d5ba9455cb65e05d915e1f86, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Ambient: 1.1
+    m_Colors:
+    - _Cap: {r: -0.2, g: 0.15, b: -0.3, a: 1}
+    - _Dark: {r: 0.38431373, g: 0.45490196, b: 0.2784314, a: 1}
+    - _Dirt: {r: 0.6117647, g: 0.5058824, b: 0.3529412, a: 1}
+    - _Dry: {r: 0.6392157, g: 0.5803922, b: 0.34509805, a: 1}
+    - _FieldOfs: {r: 0.21, g: 0.33, b: 3.2, a: 0}
+    - _Ink: {r: 0.27450982, g: 0.33333334, b: 0.20784314, a: 1}
+    - _Light: {r: 0.57254905, g: 0.60784316, b: 0.40392157, a: 1}
+    - _Mid: {r: 0.49803922, g: 0.5411765, b: 0.3254902, a: 1}
+    - _ShadowTint: {r: 0.72, g: 0.65999997, b: 0.76, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

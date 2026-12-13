@@ -15,7 +15,7 @@ namespace PaperSiege
         static readonly Dictionary<Block, ParticleSystem> fires = new();
 
         static Material skyMat;
-        /// <summary>天上的粒子（烟花）：只在天花板开口里看得到（PaperSiege/SkyParticle），圆形柔点、叠加发光</summary>
+        /// <summary>天上的粒子（烟花）：混合现实只在天花板开口里看得到（PaperSiege/SkyParticle），白热核心 + 彩色光晕、叠加发光</summary>
         static Material SkyMat
         {
             get
@@ -23,9 +23,8 @@ namespace PaperSiege
                 if (skyMat) return skyMat;
                 var sh = Shader.Find("PaperSiege/SkyParticle");
                 if (!sh) return Soft;
-                _ = Soft;   // 确保圆形柔点贴图已生成
-                skyMat = new Material(sh);
-                skyMat.SetTexture("_BaseMap", soft);
+                skyMat = new Material(sh) { name = "FwStar" };
+                skyMat.SetTexture("_BaseMap", StarTex);   // 12-12：白热核心 + 彩色光晕
                 return skyMat;
             }
         }
@@ -356,81 +355,216 @@ namespace PaperSiege
             Burst(ps, 12, 0.6f);
         }
 
-        // ── 烟花（11-27 第二轮，用户：烟花要更壮观、像烟花节）。五种花型 + 升空拖尾 + 双层花心；同屏数量有上限（头显上叠加粒子太多会掉帧）
-        public enum FwKind { Peony, Chrysanthemum, Willow, Ring, Crackle }
+        // ── 烟花（12-12 第三轮重做，用户：烟花要好看，不能只是简单粒子）
+        // 一朵 = 升空火球（先快后慢、轻摆，身后撒一路会下坠变红的小火星）→ 炸开强光（天空也被照亮）→ 星：白热核心 + 彩色光晕，
+        //        颜色 白热 → 主色（变色牡丹再换一色）→ 暗红余烬，边飞边减速下坠 → 沉浸模式留一团被映亮的烟慢慢散；声音按距离晚到。
+        // 拖尾一律是子发射器撒的小火星点，不用 trail / 拉伸（11-27 用户：烟花不能拉伸变形）。
+        public enum FwKind { Peony, Chrysanthemum, Willow, Ring, Crackle, Crossette, Palm, Strobe }
         /// <summary>天上还活着的烟花（每朵算一个）。超过上限就不再放新的，保住帧率</summary>
         public static int FireworksAlive;
-        public const int FireworksCap = 22;   // 实测同屏 22 朵约 1500 个粒子
+        public const int FireworksCap = 12;   // 12-12：每朵带火星尾后粒子多了，同屏上限从 22 降到 12（降档时再减半）
+        /// <summary>烟的底色（SkyDome 按当前时段的云色写进来：夜里深蓝灰、白天浅灰）</summary>
+        public static Color FwSmoke = new(0.22f, 0.23f, 0.3f);
+        /// <summary>白天（天亮到看不清发光的星）：炸开时多放彩烟，靠烟的颜色认出花型</summary>
+        public static bool FwDay;
+        static float SparkMul => HeadsetPerf.Tier > 0 ? 0.5f : 1f;
+        static float fwScale = 1f;   // 正在生成的这朵的缩放（重力跟着放大：大烟花落得不能像羽毛）
+        static float LifeK => Progress.Immersive ? 1.35f : 1f;   // 沉浸模式的大烟花烧得久一点
+        static float G(float g) => g * Mathf.Pow(Mathf.Max(0.05f, fwScale), 0.7f);
 
-        class FwLife : MonoBehaviour { void OnDestroy() { FireworksAlive = Mathf.Max(0, FireworksAlive - 1); } }
+        class FwLife : MonoBehaviour
+        {
+            public float soundAt = -1f; public Vector3 soundPos;
+            void Update() { if (soundAt >= 0f && Time.time >= soundAt) { soundAt = -1f; Sfx.Firework(soundPos); } }
+            void OnDestroy() { FireworksAlive = Mathf.Max(0, FireworksAlive - 1); }
+        }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void ResetFw() => FireworksAlive = 0;
 
-        /// <summary>平时（每关赢了、烟火夜零星）放的一朵：菊花，原来的大小</summary>
+        static Texture2D starTex, puffTex;
+        static Material smokeMat;
+        /// <summary>星点贴图：R = 白热核心（很小、很亮），A = 彩色光晕（大、柔）</summary>
+        static Texture2D StarTex
+        {
+            get
+            {
+                if (starTex) return starTex;
+                const int N = 64;
+                starTex = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "FwStar" };
+                var px = new Color32[N * N];
+                for (int y = 0; y < N; y++)
+                    for (int x = 0; x < N; x++)
+                    {
+                        float d = Vector2.Distance(new Vector2(x, y), new Vector2(31.5f, 31.5f)) / 32f;
+                        float core = Mathf.Exp(-d * d / (0.16f * 0.16f));
+                        float halo = Mathf.Pow(Mathf.Clamp01(1f - d), 2.4f) * 0.75f + Mathf.Exp(-d * d / (0.3f * 0.3f)) * 0.25f;
+                        px[y * N + x] = new Color(core, 0, 0, Mathf.Clamp01(halo));
+                    }
+                starTex.SetPixels32(px); starTex.Apply(false, true);
+                return starTex;
+            }
+        }
+        /// <summary>烟团贴图：边缘起伏的软团（两层柏林噪声），A 通道</summary>
+        static Texture2D PuffTex
+        {
+            get
+            {
+                if (puffTex) return puffTex;
+                const int N = 64;
+                puffTex = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "FwPuff" };
+                var px = new Color32[N * N];
+                for (int y = 0; y < N; y++)
+                    for (int x = 0; x < N; x++)
+                    {
+                        float d = Vector2.Distance(new Vector2(x, y), new Vector2(31.5f, 31.5f)) / 32f;
+                        float n = Mathf.PerlinNoise(x * 0.09f + 3.1f, y * 0.09f + 7.7f) * 0.65f + Mathf.PerlinNoise(x * 0.21f + 1.3f, y * 0.21f + 9.2f) * 0.35f;
+                        float a = Mathf.Clamp01((1f - d) * 1.6f - 0.35f + (n - 0.5f) * 0.9f);
+                        a = a * a * (3 - 2 * a);
+                        px[y * N + x] = new Color(1, 1, 1, a * (0.75f + 0.25f * n));
+                    }
+                puffTex.SetPixels32(px); puffTex.Apply(false, true);
+                return puffTex;
+            }
+        }
+        /// <summary>烟：同一个天空粒子着色器，改成普通透明混合 + 只用光晕通道</summary>
+        static Material SmokeMat
+        {
+            get
+            {
+                if (smokeMat) return smokeMat;
+                var sh = Shader.Find("PaperSiege/SkyParticle");
+                if (!sh) return Soft;
+                smokeMat = new Material(sh) { name = "FwSmoke" };
+                smokeMat.SetTexture("_BaseMap", PuffTex);
+                smokeMat.SetFloat("_Smoke", 1f);
+                smokeMat.SetInt("_Src", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                smokeMat.SetInt("_Dst", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                smokeMat.renderQueue = 2990;   // 烟在星星后面先画，星星叠加在烟上
+                return smokeMat;
+            }
+        }
+
+        /// <summary>平时（零星）放的一朵：菊花，原来的大小</summary>
         public static void Firework(Vector3 p, Color c) => Firework(p, c, FwKind.Chrysanthemum, 0.75f, 0.4f);
 
         /// <summary>
-        /// 一朵烟花：先一道带拖尾的光往上蹿（预警，riseTime 秒），到 p 炸开。scale 1 ≈ 炸开半径 4 米（放在 6～9 米外的天上）。
+        /// 一朵烟花：火球从 from（不给就在 p 正下方 2～3 米）升空 riseTime 秒，到 p 炸开。scale 1 ≈ 炸开半径 4 米（放在 8 米外的天上）。
+        /// 混合现实按距离放大到最多 1.7 倍；沉浸模式按距离放大不封顶（几十米外的山谷上空放，看起来就是真的大烟花）。
         /// 返回 false = 同屏已满没放。
         /// </summary>
-        public static bool Firework(Vector3 p, Color c, FwKind kind, float scale, float riseTime = 0.6f, bool sound = true)
+        public static bool Firework(Vector3 p, Color c, FwKind kind, float scale, float riseTime = 0.6f, bool sound = true, Vector3? from = null)
         {
             if (FireworksAlive >= (HeadsetPerf.Tier > 0 ? FireworksCap / 2 : FireworksCap)) return false;
-            // 烟花节的炸点放到 10～14 米外（太近会透视变形）：按距离放大，看起来和原来 8.5 米处一样大
             var camT = Camera.main ? Camera.main.transform : null;
-            if (camT) scale *= Mathf.Clamp(Vector3.Distance(camT.position, p) / 8.5f, 1f, 1.7f);
+            float dist = camT ? Vector3.Distance(camT.position, p) : 8.5f;
+            scale *= Progress.Immersive ? Mathf.Max(1f, dist / 13f) : Mathf.Clamp(dist / 8.5f, 1f, 1.7f);
             FireworksAlive++;
+            fwScale = scale;
             var root = new GameObject("Fx_Firework");
             root.transform.position = p;
-            root.AddComponent<FwLife>();
-            // 升空：从下方 2～3 米处一道光蹿上来，到点正好炸开
-            float riseH = Mathf.Lerp(1.8f, 3.2f, Random.value) * Mathf.Max(0.6f, scale);
-            var rise = FwChild(root.transform, "Rise", SkyMat, 0);
-            rise.transform.position = p - Vector3.up * riseH + Random.insideUnitSphere * 0.2f;
-            rise.transform.rotation = Quaternion.LookRotation(p - rise.transform.position);
+            var life0 = root.AddComponent<FwLife>();
+            if (kind == FwKind.Willow) c = new Color(1f, 0.74f, 0.36f);
+
+            // ① 升空：火球 + 一路火星
+            Vector3 a = from ?? p - Vector3.up * (Mathf.Lerp(1.8f, 3.2f, Random.value) * Mathf.Max(0.6f, scale)) + Random.insideUnitSphere * 0.2f * scale;
+            float riseLen = Vector3.Distance(a, p);
+            var rise = FwChild(root.transform, "Rise", SkyMat, 1);
+            rise.transform.SetPositionAndRotation(a, Quaternion.LookRotation(p - a));
             var rm = rise.main;
-            rm.startLifetime = riseTime; rm.startSpeed = riseH / riseTime; rm.startSize = 0.07f * scale + 0.02f;
-            rm.startColor = Color.Lerp(c, new Color(1f, 0.85f, 0.6f), 0.6f);
-            var rs = rise.shape; rs.enabled = true; rs.shapeType = ParticleSystemShapeType.Cone; rs.angle = 1; rs.radius = 0.001f;
-            var tr = rise.trails; tr.enabled = true; tr.lifetime = 0.15f; tr.widthOverTrail = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0, 1, 1, 0)); tr.dieWithParticles = false;
-            rise.GetComponent<ParticleSystemRenderer>().trailMaterial = SkyMat;
+            rm.startLifetime = riseTime; rm.startSpeed = riseLen / riseTime; rm.startSize = 0.16f * scale + 0.02f; rm.maxParticles = 1;
+            rm.startColor = new Color(1f, 0.82f, 0.55f);
+            var rs = rise.shape; rs.enabled = true; rs.shapeType = ParticleSystemShapeType.Cone; rs.angle = 0.5f; rs.radius = 0.001f;
+            var rv = rise.velocityOverLifetime; rv.enabled = true; rv.speedModifier = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0, 1.6f, 1, 0.4f));   // 先快后慢，平均 1 倍：正好到点
+            var rn = rise.noise; rn.enabled = true; rn.strength = 0.12f * scale; rn.frequency = 1.6f; rn.damping = true;      // 轻轻摆
             var rem = rise.emission; rem.SetBursts(new[] { new ParticleSystem.Burst(0, 1) });
+            Sparks(rise, (kind == FwKind.Palm ? 160f : 110f), 0.4f, 0.8f, 0.075f * scale, new Color(1f, 0.85f, 0.55f), new Color(0.9f, 0.3f, 0.08f), 0.25f, 0.25f * scale, 160);
             rise.Play();
+
+            // ② 炸开：强光（一闪 + 余辉）
+            var col2 = Color.Lerp(c, Color.white, 0.55f);
+            Glow(root.transform, p, col2, 2.4f * scale, 0.2f, 1f, riseTime);
+            Glow(root.transform, p, c, 4.2f * scale, 0.7f, 0.28f, riseTime);
+
+            // ③ 星
             float life;
+            Color c2 = Shift(c);
             switch (kind)
             {
                 case FwKind.Willow:
-                    // 金柳：金色、慢、长长的拖尾往下垂（收尾的金色垂幕）
-                    life = 4.0f;
-                    Shell(root.transform, p, new Color(1f, 0.78f, 0.42f), 80, 2.4f * scale, 2.9f * scale, 3.2f, 4.0f, 0.14f * scale, 0.45f, 0.6f, 0f, riseTime);   // 金柳靠金色星点慢慢下垂认出来，不拖尾（11-27 用户：烟花不能拉伸）
+                {
+                    // 金柳：慢、重，火星留得久 → 一条条金丝往下垂（收尾的金色垂幕）
+                    life = 4.2f;
+                    var s = Shell(root.transform, p, c, c, 42, 2.3f * scale, 2.8f * scale, 3.2f, 4.2f, 0.17f * scale, 0.35f, 0.75f, riseTime);
+                    Sparks(s, 20f, 0.9f, 1.4f, 0.06f * scale, new Color(1f, 0.8f, 0.45f), new Color(0.65f, 0.28f, 0.06f), 0.06f, 0.03f * scale, 900);
                     break;
+                }
                 case FwKind.Ring:
-                    // 圆环：一圈，斜着随机朝向
-                    life = 2.0f;
-                    Shell(root.transform, p, c, 72, 3.4f * scale, 3.6f * scale, 1.5f, 1.9f, 0.18f * scale, 0.12f, 0.2f, 0f, riseTime, ring: true);
-                    Shell(root.transform, p, Color.Lerp(c, Color.white, 0.6f), 18, 0.8f * scale, 1.1f * scale, 0.9f, 1.2f, 0.14f * scale, 0.1f, 0.1f, 0f, riseTime);
+                {
+                    // 土星环：一圈斜着的环 + 中间一团小球
+                    life = 2.2f;
+                    Shell(root.transform, p, c, c, 64, 3.4f * scale, 3.5f * scale, 1.6f, 2.0f, 0.2f * scale, 0.1f, 0.2f, riseTime, ring: true);
+                    Shell(root.transform, p, c2, c2, 26, 1.0f * scale, 1.3f * scale, 1.2f, 1.6f, 0.17f * scale, 0.1f, 0.3f, riseTime);
                     break;
+                }
                 case FwKind.Crackle:
-                    // 碎银：炸开后满天一闪一闪的小白点
+                {
+                    // 碎银：星飞到头“噼啪”碎成一把一闪就灭的小白点
                     life = 2.6f;
-                    Shell(root.transform, p, c, 70, 2.8f * scale, 3.3f * scale, 1.1f, 1.5f, 0.16f * scale, 0.15f, 0.3f, 0f, riseTime);
-                    Glitter(root.transform, p, 3.6f * scale, riseTime + 0.9f, 120);
+                    var s = Shell(root.transform, p, c, c, 56, 2.8f * scale, 3.3f * scale, 1.0f, 1.3f, 0.18f * scale, 0.15f, 0.3f, riseTime);
+                    Burst(s, ParticleSystemSubEmitterType.Death, 6, new Color(1f, 0.97f, 0.88f), new Color(1f, 0.9f, 0.7f), 0.1f, 0.35f, 0.07f * scale, 0.3f * scale, 0.8f * scale, 0.05f, 420, blink: true);
                     break;
+                }
+                case FwKind.Crossette:
+                {
+                    // 十字分花：十几颗星飞到一半各自一分为四
+                    life = 2.4f;
+                    var s = Shell(root.transform, p, c, c, 14, 2.6f * scale, 2.9f * scale, 0.7f, 0.8f, 0.22f * scale, 0.1f, 0.15f, riseTime);
+                    Sparks(s, 30f, 0.3f, 0.5f, 0.05f * scale, new Color(1f, 0.85f, 0.6f), new Color(0.8f, 0.3f, 0.1f), 0.2f, 0.05f * scale, 200);
+                    Burst(s, ParticleSystemSubEmitterType.Death, 4, c2, Ember(c2), 1.0f, 1.3f, 0.17f * scale, 1.3f * scale, 1.5f * scale, 0.18f, 60, blink: false);
+                    break;
+                }
+                case FwKind.Palm:
+                {
+                    // 棕榈：七八根粗金臂，臂上火星很密，往外伸再弯下来
+                    life = 2.6f;
+                    var s = Shell(root.transform, p, new Color(1f, 0.8f, 0.45f), new Color(1f, 0.8f, 0.45f), 8, 3.4f * scale, 3.8f * scale, 1.8f, 2.2f, 0.28f * scale, 0.45f, 0.3f, riseTime);
+                    Sparks(s, 70f, 0.6f, 1.0f, 0.07f * scale, new Color(1f, 0.85f, 0.5f), new Color(0.75f, 0.3f, 0.08f), 0.15f, 0.06f * scale, 700);
+                    Shell(root.transform, p, c, c, 30, 1.6f * scale, 2.0f * scale, 1.2f, 1.6f, 0.15f * scale, 0.12f, 0.3f, riseTime + 0.05f);
+                    break;
+                }
+                case FwKind.Strobe:
+                {
+                    // 频闪：一团暗白的星，满天随机地一下一下闪
+                    life = 2.8f;
+                    var s = Shell(root.transform, p, new Color(0.5f, 0.5f, 0.55f), new Color(0.4f, 0.4f, 0.45f), 60, 2.6f * scale, 3.1f * scale, 2.2f, 2.8f, 0.1f * scale, 0.1f, 0.4f, riseTime);
+                    var b = Burst(s, ParticleSystemSubEmitterType.Birth, 1, Color.white, Color.Lerp(c, Color.white, 0.5f), 0.06f, 0.09f, 0.3f * scale, 0f, 0f, 0f, 260, blink: false);
+                    var em = b.emission; em.SetBursts(new[] { new ParticleSystem.Burst(0.25f, 1, 1, 0, 0.11f) { probability = 0.22f } });
+                    break;
+                }
                 case FwKind.Peony:
-                    // 牡丹：一团满圆、不拖尾，中间一圈别色花心
+                {
+                    // 变色牡丹：满圆一团，飞到一半换成另一种颜色；中间一圈别色花心
                     life = 2.4f;
-                    Shell(root.transform, p, c, 120, 3.0f * scale, 3.5f * scale, 1.5f, 2.1f, 0.2f * scale, 0.12f, 0.3f, 0f, riseTime);
-                    Shell(root.transform, p, Pistil(c), 36, 1.3f * scale, 1.6f * scale, 1.1f, 1.5f, 0.17f * scale, 0.1f, 0.3f, 0f, riseTime + 0.05f);
+                    Shell(root.transform, p, c, c2, 96, 3.0f * scale, 3.5f * scale, 1.6f, 2.1f, 0.21f * scale, 0.12f, 0.3f, riseTime);
+                    Shell(root.transform, p, Pistil(c), Pistil(c), 30, 1.3f * scale, 1.6f * scale, 1.0f, 1.4f, 0.17f * scale, 0.1f, 0.3f, riseTime + 0.05f);
                     break;
+                }
                 default:
-                    // 菊花：每颗星都拖着一小段光尾
+                {
+                    // 菊花：每颗星身后撒一串火星（金色），整朵像一团毛茸茸的菊花
                     life = 2.4f;
-                    Shell(root.transform, p, c, 100, 3.2f * scale, 3.8f * scale, 1.6f, 2.2f, 0.18f * scale, 0.15f, 0.25f, 0f, riseTime);   // 菊花不拖尾（11-27 用户：烟花不能拉伸变形；光尾随速度变长，远处放大的烟花会拉成直线）
-                    if (scale > 0.9f) Shell(root.transform, p, Pistil(c), 28, 1.3f * scale, 1.6f * scale, 1.0f, 1.4f, 0.15f * scale, 0.1f, 0.3f, 0f, riseTime + 0.05f);
+                    var s = Shell(root.transform, p, c, c, 64, 3.2f * scale, 3.7f * scale, 1.5f, 2.0f, 0.19f * scale, 0.15f, 0.25f, riseTime);
+                    Sparks(s, 20f, 0.4f, 0.65f, 0.08f * scale, new Color(1f, 0.85f, 0.6f), new Color(0.85f, 0.35f, 0.1f), 0.18f, 0.04f * scale, 700);
+                    if (scale > 0.9f) Shell(root.transform, p, Pistil(c), Pistil(c), 24, 1.3f * scale, 1.6f * scale, 1.0f, 1.4f, 0.16f * scale, 0.1f, 0.3f, riseTime + 0.05f);
                     break;
+                }
             }
-            Object.Destroy(root, riseTime + life + 0.4f);
-            if (sound) Sfx.Firework(p);
-            SkyDome.Flash(kind == FwKind.Willow ? new Color(1f, 0.78f, 0.42f) : c);
+
+            // ④ 烟：沉浸模式（天空大、看得见）炸完留一团被映亮的烟；白天另加彩烟
+            if (Progress.Immersive || FwDay) Smoke(root.transform, p, c, scale, riseTime, FwDay);
+
+            Object.Destroy(root, riseTime + Mathf.Max(life * LifeK, Progress.Immersive || FwDay ? 7f : 0f) + 0.6f);
+            if (sound) { life0.soundPos = p; life0.soundAt = Time.time + riseTime + dist / 340f; }   // 光比声快：远处的烟花先看见、后听见
+            SkyDome.Flash(c, riseTime, p);
             return true;
         }
 
@@ -439,6 +573,14 @@ namespace PaperSiege
             Color.RGBToHSV(c, out var h, out var sat, out var v);
             return Color.HSVToRGB(Mathf.Repeat(h + 0.45f, 1f), Mathf.Min(sat, 0.5f), 1f);   // 花心用对比色、浅一点
         }
+        /// <summary>变色用的第二色：色相转 1/4～1/3 圈</summary>
+        static Color Shift(Color c)
+        {
+            Color.RGBToHSV(c, out var h, out var sat, out var v);
+            return Color.HSVToRGB(Mathf.Repeat(h + (h < 0.5f ? 0.3f : -0.28f), 1f), Mathf.Max(sat, 0.55f), 1f);
+        }
+        /// <summary>余烬色：主色压暗、往橙红偏</summary>
+        static Color Ember(Color c) => new Color(c.r * 0.35f + 0.42f, c.g * 0.25f + 0.1f, c.b * 0.15f + 0.02f);
 
         static ParticleSystem FwChild(Transform root, string name, Material m, int sort)
         {
@@ -448,64 +590,176 @@ namespace PaperSiege
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var r = go.GetComponent<ParticleSystemRenderer>(); r.sharedMaterial = m; r.sortingOrder = sort;
             r.alignment = ParticleSystemRenderSpace.Facing;   // 11-27 用户：烟花不能拉伸变形 → 每颗星正对眼睛（按屏幕平面朝向时视野边缘会被拉宽）
+            r.maxParticleSize = 4f;
             var main = ps.main; main.playOnAwake = false; main.simulationSpace = ParticleSystemSimulationSpace.World; main.loop = false;
             var em = ps.emission; em.rateOverTime = 0;
             var sh = ps.shape; sh.enabled = false;
             return ps;
         }
 
-        /// <summary>一层星：n 颗，速度 v0～v1，寿命 l0～l1，大小 size，重力 grav，阻力 drag（0～1，越大越快停下“挂”在空中），拖尾 trail 秒（0 = 不拖）</summary>
-        static void Shell(Transform root, Vector3 p, Color c, int n, float v0, float v1, float l0, float l1, float size, float grav, float drag, float trail, float delay, bool ring = false)
+        /// <summary>平方阻力：减速度 = k × 速度²（不按粒子大小放大，否则放大的烟花阻力会跟着变）</summary>
+        static void Drag(ParticleSystem ps, float k) { var lv = ps.limitVelocityOverLifetime; lv.enabled = true; lv.drag = k; lv.multiplyDragByParticleVelocity = true; lv.multiplyDragByParticleSize = false; }
+
+        static Gradient Grad(Color[] cs, float[] ct, float[] av, float[] at)
         {
-            var ps = FwChild(root, "Shell", SkyMat, 1);
+            var g = new Gradient();
+            var ck = new GradientColorKey[cs.Length]; for (int i = 0; i < cs.Length; i++) ck[i] = new GradientColorKey(cs[i], ct[i]);
+            var ak = new GradientAlphaKey[av.Length]; for (int i = 0; i < av.Length; i++) ak[i] = new GradientAlphaKey(av[i], at[i]);
+            g.SetKeys(ck, ak);
+            return g;
+        }
+
+        /// <summary>
+        /// 一层星：n 颗，速度 v0～v1，寿命 l0～l1，大小 size，重力 grav，阻力 drag（0～1，越大越快停下“挂”在空中）。
+        /// 颜色：白热（刚炸开）→ c → c2（变色，c2 == c 就不变）→ 余烬；大小先大后小。
+        /// </summary>
+        static ParticleSystem Shell(Transform root, Vector3 p, Color c, Color c2, int n, float v0, float v1, float l0, float l1, float size, float grav, float drag, float delay, bool ring = false)
+        {
+            var ps = FwChild(root, "Shell", SkyMat, 2);
             ps.transform.position = p;
             if (ring) ps.transform.rotation = Random.rotation;
             var m = ps.main;
             m.startDelay = delay;
-            m.startLifetime = new ParticleSystem.MinMaxCurve(l0, l1);
-            m.startSpeed = new ParticleSystem.MinMaxCurve(v0, v1);
-            m.startSize = new ParticleSystem.MinMaxCurve(size * 0.8f, size * 1.2f);
-            m.startColor = new ParticleSystem.MinMaxGradient(c, Color.Lerp(c, Color.white, 0.35f));
-            m.gravityModifier = grav;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(l0 * LifeK, l1 * LifeK);
+            // v0～v1 = 炸开半径（米）。线性阻力 k：星 0.3 秒冲到约六成半径、1 秒内基本停住再往下落（真烟花“一炸就挂住”的样子），和缩放无关
+            // 平方阻力（Unity 勾“乘速度”时减速度 = drag × v²，12-12 实测）：冲劲 Q = k·v0，半径 r(t) = ln(1 + Q t) / k；
+            // 定 Q、让 1.2 秒时的半径 = v0～v1 → 0.4 秒冲到约七成、1.2 秒到全尺寸，之后几乎挂住往下落；k 和缩放成反比，大小严格跟着缩放走
+            float Q = 10f + drag * 50f, Rm = Mathf.Max(0.01f, (v0 + v1) * 0.5f), k = Mathf.Log(1f + 1.2f * Q) / Rm, sp = Q / k / Rm;
+            m.startSpeed = new ParticleSystem.MinMaxCurve(v0 * sp, v1 * sp);
+            m.startSize = new ParticleSystem.MinMaxCurve(size * 1.05f, size * 1.4f);
+            m.startColor = Color.white;
+            m.gravityModifier = G(grav);
             m.maxParticles = n;
             var sh = ps.shape; sh.enabled = true;
             if (ring) { sh.shapeType = ParticleSystemShapeType.Circle; sh.radius = 0.02f; sh.radiusThickness = 0f; }
-            else { sh.shapeType = ParticleSystemShapeType.Sphere; sh.radius = 0.02f; }
-            if (drag > 0f) { var lv = ps.limitVelocityOverLifetime; lv.enabled = true; lv.drag = drag * 2.2f; lv.multiplyDragByParticleVelocity = true; }
-            if (trail > 0f)
-            {
-                var t = ps.trails; t.enabled = true; t.lifetime = trail; t.minVertexDistance = 0.08f;
-                t.widthOverTrail = new ParticleSystem.MinMaxCurve(0.6f, AnimationCurve.Linear(0, 1, 1, 0));
-                t.inheritParticleColor = true;
-                ps.GetComponent<ParticleSystemRenderer>().trailMaterial = SkyMat;
-            }
+            else { sh.shapeType = ParticleSystemShapeType.Sphere; sh.radius = 0.02f; sh.radiusThickness = 0f; }
+            Drag(ps, k);
             var col = ps.colorOverLifetime; col.enabled = true;
-            var g = new Gradient();
-            g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 0.08f), new GradientColorKey(c, 0.25f), new GradientColorKey(c * 0.75f, 1) },
-                      new[] { new GradientAlphaKey(1, 0), new GradientAlphaKey(1f, 0.55f), new GradientAlphaKey(0, 1) });
-            col.color = g;
-            var sz = ps.sizeOverLifetime; sz.enabled = true; sz.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0, 1.3f), new Keyframe(0.2f, 1f), new Keyframe(1, 0.5f)));
+            bool change = c2 != c;
+            col.color = change
+                ? Grad(new[] { Color.white, Color.Lerp(c, Color.white, 0.5f), c, c, c2, Ember(c2) }, new[] { 0f, 0.05f, 0.16f, 0.46f, 0.56f, 0.95f }, new[] { 1f, 1f, 0.75f, 0f }, new[] { 0f, 0.62f, 0.85f, 1f })
+                : Grad(new[] { Color.white, Color.Lerp(c, Color.white, 0.5f), c, c, Ember(c) }, new[] { 0f, 0.05f, 0.16f, 0.6f, 0.95f }, new[] { 1f, 1f, 0.75f, 0f }, new[] { 0f, 0.62f, 0.85f, 1f });
+            var sz = ps.sizeOverLifetime; sz.enabled = true; sz.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0, 1.5f), new Keyframe(0.12f, 1f), new Keyframe(1, 0.45f)));
             var em = ps.emission; em.SetBursts(new[] { new ParticleSystem.Burst(0, (short)n) });
+            ps.Play();
+            return ps;
+        }
+
+        /// <summary>
+        /// 火星尾（Birth 子发射器）：父粒子每秒在身后留下 rate 颗不动的小火星，火星自己慢慢下坠、由亮金变暗红灭掉。
+        /// 一串一串的点连起来就是拖尾，但每颗都是正圆，不会拉伸。
+        /// </summary>
+        static ParticleSystem Sparks(ParticleSystem parent, float rate, float l0, float l1, float size, Color c0, Color c1, float grav, float spread, int max)
+        {
+            var ps = FwChild(parent.transform, "Sparks", SkyMat, 0);
+            var m = ps.main;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(l0, l1); m.startSpeed = new ParticleSystem.MinMaxCurve(0f, spread);
+            m.startSize = new ParticleSystem.MinMaxCurve(size * 0.6f, size); m.startColor = Color.white; m.gravityModifier = G(grav);
+            m.maxParticles = Mathf.Max(8, Mathf.RoundToInt(max * SparkMul));
+            var sh = ps.shape; sh.enabled = true; sh.shapeType = ParticleSystemShapeType.Sphere; sh.radius = 0.001f;
+            var em = ps.emission; em.rateOverTime = rate * SparkMul;
+            var col = ps.colorOverLifetime; col.enabled = true;
+            col.color = Grad(new[] { Color.white, c0, c1 }, new[] { 0f, 0.15f, 1f }, new[] { 1f, 0.8f, 0f }, new[] { 0f, 0.4f, 1f });
+            var sz = ps.sizeOverLifetime; sz.enabled = true; sz.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0, 1f, 1, 0.3f));
+            var se = parent.subEmitters; se.enabled = true;
+            se.AddSubEmitter(ps, ParticleSystemSubEmitterType.Birth, ParticleSystemSubEmitterProperties.InheritNothing);
+            return ps;
+        }
+
+        /// <summary>子发射器炸一把：Death = 星死时碎开（碎银 / 十字分花），Birth = 星活着时按概率一闪（频闪）</summary>
+        static ParticleSystem Burst(ParticleSystem parent, ParticleSystemSubEmitterType type, int count, Color c0, Color c1, float l0, float l1, float size, float v0, float v1, float grav, int max, bool blink)
+        {
+            var ps = FwChild(parent.transform, "Burst", SkyMat, 3);
+            var m = ps.main;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(l0, l1); float bk = Mathf.Log(1f + 1.2f * 8f) / Mathf.Max(0.01f, (v0 + v1) * 0.5f), bs = v0 > 0f ? 8f / bk / ((v0 + v1) * 0.5f) : 0f;   // v = 飞出去的距离（同 Shell 的平方阻力算法，Q = 8）
+            m.startSpeed = new ParticleSystem.MinMaxCurve(v0 * bs, v1 * bs);
+            m.startSize = new ParticleSystem.MinMaxCurve(size * 0.8f, size * 1.2f); m.startColor = Color.white; m.gravityModifier = G(grav);
+            m.maxParticles = Mathf.Max(8, Mathf.RoundToInt(max * SparkMul));
+            var sh = ps.shape; sh.enabled = true; sh.shapeType = ParticleSystemShapeType.Sphere; sh.radius = 0.001f;
+            var em = ps.emission; em.SetBursts(new[] { new ParticleSystem.Burst(0, (short)count) });
+            if (v0 > 0f) Drag(ps, bk);
+            var col = ps.colorOverLifetime; col.enabled = true;
+            col.color = blink
+                ? Grad(new[] { Color.white, c0, c1 }, new[] { 0f, 0.3f, 1f }, new[] { 0f, 1f, 0.15f, 1f, 0f }, new[] { 0f, 0.1f, 0.4f, 0.6f, 1f })
+                : Grad(new[] { Color.white, c0, c1 }, new[] { 0f, 0.15f, 1f }, new[] { 1f, 1f, 0f }, new[] { 0f, 0.6f, 1f });
+            var se = parent.subEmitters; se.enabled = true;
+            se.AddSubEmitter(ps, type, ParticleSystemSubEmitterProperties.InheritNothing);
+            return ps;
+        }
+
+        /// <summary>一团闪光（彩蛋：流星被许愿时闪一下）</summary>
+        public static void Glow(Vector3 p, Color c, float size)
+        {
+            var root = new GameObject("Fx_Glow").transform;
+            Glow(root, p, c, size, 0.6f, 1f, 0f);
+            Object.Destroy(root.gameObject, 1.2f);
+        }
+
+        /// <summary>
+        /// 流星（彩蛋）：头一颗亮星 + 一路撒下的短命星点（按走过的距离发射）= 一道渐细渐淡的光尾。调用方每帧挪它的位置。
+        /// size = 星点大小（米；远处的流星要按距离给）
+        /// </summary>
+        public static ParticleSystem Meteor(Vector3 p, float size)
+        {
+            var ps = Make("Meteor", p);
+            var r = ps.GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = SkyMat; r.alignment = ParticleSystemRenderSpace.Facing; r.maxParticleSize = 4f;
+            var m = ps.main;
+            m.loop = true; m.duration = 5f;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(0.5f, 0.7f);
+            m.startSpeed = 0f;
+            m.startSize = new ParticleSystem.MinMaxCurve(size * 0.8f, size);
+            m.startColor = new ParticleSystem.MinMaxGradient(new Color(0.85f, 0.92f, 1f), new Color(1f, 0.95f, 0.85f));
+            m.maxParticles = 900;
+            var em = ps.emission; em.rateOverDistance = Mathf.Min(24f / Mathf.Max(0.05f, size), 150f);   // 相邻星点重叠 → 连成一道光，不是一串珠子
+            var sh = ps.shape; sh.enabled = false;   // 从一个点发射（默认是半径 1 m 的锥，天窗上方近处会撒成一大片）
+            var col = ps.colorOverLifetime; col.enabled = true;
+            col.color = Grad(new[] { Color.white, Color.white }, new[] { 0f, 1f }, new[] { 1f, 0.5f, 0f }, new[] { 0f, 0.3f, 1f });
+            var sz = ps.sizeOverLifetime; sz.enabled = true; sz.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0, 1, 1, 0.15f));
+            ps.Play();
+            return ps;
+        }
+
+        /// <summary>炸开的光：一颗大光团，life 秒内从 peak 亮度衰减到 0</summary>
+        static void Glow(Transform root, Vector3 p, Color c, float size, float life, float peak, float delay)
+        {
+            var ps = FwChild(root, "Glow", SkyMat, 4);
+            ps.transform.position = p;
+            var m = ps.main; m.startDelay = delay; m.startLifetime = life; m.startSpeed = 0f; m.startSize = size; m.startColor = new Color(c.r, c.g, c.b, peak); m.maxParticles = 1;
+            var col = ps.colorOverLifetime; col.enabled = true;
+            col.color = Grad(new[] { Color.white, Color.white }, new[] { 0f, 1f }, new[] { 1f, 0.35f, 0f }, new[] { 0f, 0.25f, 1f });
+            var sz = ps.sizeOverLifetime; sz.enabled = true; sz.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0, 0.6f, 1, 1.15f));
+            var em = ps.emission; em.SetBursts(new[] { new ParticleSystem.Burst(0, 1) });
             ps.Play();
         }
 
-        /// <summary>碎银：炸开范围里稀稀落落一闪一闪的小白点（闪烁 = 亮度曲线来回跳）</summary>
-        static void Glitter(Transform root, Vector3 p, float radius, float delay, int n)
+        /// <summary>
+        /// 烟：炸点周围一圈烟团，刚炸开时被烟花的颜色映亮，随后变回天色里的烟色，随风慢慢飘散（6～8 秒）。
+        /// day = 白天：烟浓一点、带主色（白天看不清发光的星，靠彩烟认出来）。
+        /// </summary>
+        static void Smoke(Transform root, Vector3 p, Color c, float scale, float delay, bool day)
         {
-            var ps = FwChild(root, "Glitter", SkyMat, 2);
+            var ps = FwChild(root, "Smoke", SmokeMat, -1);
             ps.transform.position = p;
+            int n = day ? 14 : 9;
             var m = ps.main;
-            m.startDelay = delay; m.startLifetime = new ParticleSystem.MinMaxCurve(0.25f, 0.6f);
-            m.startSpeed = 0.1f; m.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.14f);
-            m.startColor = new Color(1f, 0.97f, 0.9f); m.gravityModifier = 0.05f; m.maxParticles = n;
-            var sh = ps.shape; sh.enabled = true; sh.shapeType = ParticleSystemShapeType.Sphere; sh.radius = radius; sh.radiusThickness = 0.5f;
-            var em = ps.emission; em.rateOverTime = n / 1.1f;
-            m.duration = 1.1f;
+            m.startDelay = delay + 0.08f; m.startLifetime = new ParticleSystem.MinMaxCurve(5.5f, 7.5f);
+            m.startSpeed = new ParticleSystem.MinMaxCurve(0.4f * scale, 1.1f * scale);
+            m.startSize = new ParticleSystem.MinMaxCurve(1.6f * scale, 2.8f * scale);
+            m.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            m.startColor = Color.white; m.gravityModifier = -0.004f; m.maxParticles = n;
+            var sh = ps.shape; sh.enabled = true; sh.shapeType = ParticleSystemShapeType.Sphere; sh.radius = 0.9f * scale;
+            Drag(ps, 1.5f / Mathf.Max(0.05f, scale));
+            var vel = ps.velocityOverLifetime; vel.enabled = true; vel.space = ParticleSystemSimulationSpace.World;
+            vel.x = 0.12f * scale; vel.y = 0.02f * scale; vel.z = 0.05f * scale;   // 风
+            var rot = ps.rotationOverLifetime; rot.enabled = true; rot.z = new ParticleSystem.MinMaxCurve(-0.08f, 0.08f);
+            var lit = Color.Lerp(c, Color.white, 0.25f);
+            var baseC = day ? Color.Lerp(FwSmoke, c, 0.45f) : FwSmoke;
+            float a0 = day ? 0.5f : 0.3f;
             var col = ps.colorOverLifetime; col.enabled = true;
-            var g = new Gradient();
-            g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) },
-                      new[] { new GradientAlphaKey(0, 0), new GradientAlphaKey(1, 0.15f), new GradientAlphaKey(0.1f, 0.35f), new GradientAlphaKey(1, 0.55f), new GradientAlphaKey(0, 1) });
-            col.color = g;
+            col.color = Grad(new[] { lit, Color.Lerp(lit, baseC, 0.6f), baseC }, new[] { 0f, 0.08f, 0.3f }, new[] { 0f, a0, a0 * 0.6f, 0f }, new[] { 0f, 0.04f, 0.35f, 1f });
+            var sz = ps.sizeOverLifetime; sz.enabled = true; sz.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0, 0.55f, 1, 1.5f));
+            var em = ps.emission; em.SetBursts(new[] { new ParticleSystem.Burst(0, (short)n) });
             ps.Play();
         }
 
@@ -552,6 +806,60 @@ namespace PaperSiege
             var no = ps.noise; no.enabled = true; no.strength = 0.03f; no.frequency = 0.4f;
             var vel = ps.velocityOverLifetime; vel.enabled = true; vel.y = new ParticleSystem.MinMaxCurve(-0.01f, 0.015f);
             Fade(ps);
+            ps.Play();
+            return ps;
+        }
+
+        /// <summary>
+        /// 萤火虫（12-12 沉浸模式夜关）：亮芯 + 光晕（和烟花同一张贴图、叠加发光），慢慢飘；
+        /// 一生里明灭四次（透明度曲线），每只寿命不同 → 闪的节奏错开，不会整片同时闪。发射率由调用方按夜色调。
+        /// </summary>
+        public static ParticleSystem Fireflies(Vector3 center, Vector3 size, float pSize, int max)
+        {
+            var ps = Make("Fireflies", center);
+            ps.GetComponent<ParticleSystemRenderer>().sharedMaterial = SkyMat;
+            var m = ps.main;
+            m.loop = true; m.duration = 5f;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(5f, 9f);
+            m.startSpeed = new ParticleSystem.MinMaxCurve(0.01f, 0.04f);
+            m.startSize = new ParticleSystem.MinMaxCurve(pSize * 0.7f, pSize * 1.3f);
+            m.startColor = new ParticleSystem.MinMaxGradient(new Color(0.72f, 1f, 0.35f), new Color(0.95f, 1f, 0.5f));
+            m.maxParticles = max;
+            var sh = ps.shape; sh.shapeType = ParticleSystemShapeType.Box; sh.scale = size;
+            var no = ps.noise; no.enabled = true; no.strength = 0.22f; no.frequency = 0.22f; no.scrollSpeed = 0.08f;
+            var col = ps.colorOverLifetime; col.enabled = true;
+            var g = new Gradient();
+            g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) },
+                      new[] { new GradientAlphaKey(0, 0), new GradientAlphaKey(1, 0.1f), new GradientAlphaKey(0.08f, 0.22f), new GradientAlphaKey(0.95f, 0.36f),
+                              new GradientAlphaKey(0.06f, 0.5f), new GradientAlphaKey(1, 0.64f), new GradientAlphaKey(0.1f, 0.8f), new GradientAlphaKey(0, 1) });
+            col.color = g;
+            ps.Play();
+            return ps;
+        }
+
+        /// <summary>
+        /// 一阵风刮过草地（12-12 沉浸模式输了）：草屑 / 碎叶（小薄片、翻滚）贴着地面往 dir 方向飞，越刮越多。发射率由调用方给。
+        /// </summary>
+        public static ParticleSystem Gust(Vector3 center, Vector3 size, Vector3 dir)
+        {
+            var ps = Make("Gust", center, true);
+            var m = ps.main;
+            m.loop = true; m.duration = 4f;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(2.2f, 3.6f);
+            m.startSpeed = 0f;
+            m.startSize3D = true;
+            m.startSizeX = new ParticleSystem.MinMaxCurve(0.012f, 0.03f); m.startSizeY = new ParticleSystem.MinMaxCurve(0.002f, 0.003f); m.startSizeZ = new ParticleSystem.MinMaxCurve(0.006f, 0.014f);
+            m.startRotation3D = true;
+            m.startColor = new ParticleSystem.MinMaxGradient(new Color(0.42f, 0.5f, 0.22f), new Color(0.62f, 0.52f, 0.28f));
+            m.maxParticles = 220;
+            var sh = ps.shape; sh.shapeType = ParticleSystemShapeType.Box; sh.scale = size;
+            var vel = ps.velocityOverLifetime; vel.enabled = true; vel.space = ParticleSystemSimulationSpace.World;
+            vel.x = new ParticleSystem.MinMaxCurve(dir.x * 2.2f, dir.x * 3.6f); vel.y = new ParticleSystem.MinMaxCurve(-0.05f, 0.35f); vel.z = new ParticleSystem.MinMaxCurve(dir.z * 2.2f, dir.z * 3.6f);
+            var no = ps.noise; no.enabled = true; no.strength = 0.6f; no.frequency = 0.5f;
+            var rot = ps.rotationOverLifetime; rot.enabled = true; rot.separateAxes = true;
+            rot.x = new ParticleSystem.MinMaxCurve(-8f, 8f); rot.y = new ParticleSystem.MinMaxCurve(-5f, 5f); rot.z = new ParticleSystem.MinMaxCurve(-8f, 8f);
+            var sz = ps.sizeOverLifetime; sz.enabled = true;   // 不透明的薄片：用大小进出（透明度对它不起作用）
+            sz.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0, 0), new Keyframe(0.1f, 1), new Keyframe(0.85f, 1), new Keyframe(1, 0)));
             ps.Play();
             return ps;
         }

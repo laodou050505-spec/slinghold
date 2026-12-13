@@ -1,5 +1,5 @@
 // 头显性能设置（11-27 用户：一定要保证不掉帧不卡顿，头显里会晕）。只在真机生效，编辑器里只做帧时监测。
-//   1) 刷新率固定 72 Hz（每帧预算 13.9 ms）：稳定 72 帧比在 90 / 45 之间来回跳舒服得多（万圣节真机实测）；
+//   1) 刷新率固定 90 Hz（每帧预算 11.1 ms）：12-12 目标设备定为 PICO Space Pro（Micro-OLED 90 Hz）；原来按 PICO 4 锁 72 Hz；
 //   2) CPU / GPU 性能档设成“持续高”（SUSTAINED_HIGH）：不让系统为了省电降频，结局烟花这种峰值时刻也有余量；
 //      不用 BOOST（短时超频，过一会儿发热会被强制降频，反而突然掉帧）；
 //   3) 注视点渲染关闭（眼动 / 固定都关）：万圣节真机反馈——高清区和降分辨率区交界有一道跟着眼睛动的“截面”，看着晕；
@@ -16,7 +16,7 @@ namespace PaperSiege
 {
     public class HeadsetPerf : MonoBehaviour
     {
-        public const float RefreshRate = 72f;
+        public const float RefreshRate = 90f;
         const float Budget = 1f / RefreshRate;
 
         /// <summary>开销档：0 = 正常；1 = 已降一档（烟花同屏上限减半、阴影距离缩短）</summary>
@@ -58,7 +58,7 @@ namespace PaperSiege
             float dt = Time.unscaledDeltaTime;
             if (dt <= 0f || dt > 0.5f) return;   // 切后台 / 断点回来的那一帧不算
             frames++; sum += dt; worst = Mathf.Max(worst, dt);
-            bool late = dt > Budget * 1.25f;     // 超过 17.4 ms = 真机上会丢一帧
+            bool late = dt > Budget * 1.25f;     // 超过 13.9 ms = 真机上会丢一帧
             if (late) over++;
             overRun = late ? overRun + 1 : Mathf.Max(0, overRun - 2);
             // 持续超预算（约 3 秒里大部分帧都超）：降一档开销。只降不升，避免来回跳
@@ -77,7 +77,10 @@ namespace PaperSiege
             Tier = 1;
             if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urp)
                 urp.shadowDistance = Mathf.Min(urp.shadowDistance, 3.5f);
-            Debug.LogWarning("[木垒][性能] 连续超预算 → 降一档：烟花同屏上限减半、阴影距离 3.5 m");
+#if UNITY_ANDROID && !UNITY_EDITOR
+            XRSettings.eyeTextureResolutionScale = 0.85f;   // Space Pro 每眼 3840×3552，GPU 吃紧时先降渲染分辨率
+#endif
+            Debug.LogWarning("[木垒][性能] 连续超预算 → 降一档：烟花同屏上限减半、阴影距离 3.5 m、渲染比例 0.85");
         }
     }
 }

@@ -136,11 +136,16 @@ namespace PaperSiege
         }
 
         /// <summary>切换场景模式（标题页上设置里改）：重建外景 / 房间替身 / 桌子 / 盒盖</summary>
-        public void ApplySceneMode()
+        public void ApplySceneMode() => ApplySceneMode(false);
+        /// <summary>instant = 对局中途切换（暂停板，幕布遮着）：虚拟桌 / 石山不播升起、下沉动画，直接换好</summary>
+        public void ApplySceneMode(bool instant)
         {
             if (vtable && !tableWanted) { vtable.Dismantle(); vtable = null; }
+            instantEnv = instant;
             BuildEnv();
+            instantEnv = false;
         }
+        bool instantEnv;
 
         /// <summary>
         /// 虚拟桌立起 / 收起（有真实桌子时什么都不做）。返回桌子还要多久才搭好（秒），调用方据此推迟往桌上放东西。
@@ -177,8 +182,8 @@ namespace PaperSiege
             bool needTable = !usingRealTable || Progress.Immersive;
             bool keep = vtable && needTable && (vtable.transform.position - tableCenter).sqrMagnitude < 0.0004f
                         && Quaternion.Angle(vtable.transform.rotation, rot) < 2f;
-            if (!keep && vtable) { vtable.Dismantle(); vtable = null; }
-            if (tableWanted && needTable && !vtable) vtable = VirtualTable.Build(transform, tableCenter, rot, tableSize);
+            if (!keep && vtable) { if (instantEnv) Destroy(vtable.gameObject); else vtable.Dismantle(); vtable = null; }
+            if (tableWanted && needTable && !vtable) vtable = VirtualTable.Build(transform, tableCenter, rot, tableSize, !instantEnv);
             // 编辑器占位房间（墙 / 地板 / 天花板替身，只在编辑器里；沉浸模式没有房间）
             if (HandInput.Sim && !Progress.Immersive) EditorRoom(rot);
             // 沉浸模式的外景（草地、远山、积木树）

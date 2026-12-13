@@ -4,6 +4,8 @@
 //   按下：时间冻住（弹停在半空、投石机停住、计时停），两手的弹弓 / 接挡 / 补城都不响应；
 //     天花板再垂下暂停板：左边一根横木挂两排“手势小木牌”（每块一只缩小的示范手在循环做动作 + 两个字），
 //     右边一根短横木挂一串木签：继续 / 重来 / 回标题。
+//     12-12：按钮串最下面再吊一根“场景”横木：真实房间 / 房间调暗 / 沉浸天空，当前档红铅笔圈住；
+//     点别的档 → 幕布（ViewFade）遮暗 → 换外景 / 虚拟桌 / 透视 → 暂停板按新模式瞬间重建 → 撤幕布。沉浸模式没有天花板，横木都系在孔明灯底下。
 //   继续：暂停板收回天花板，时间用 1 秒从慢到正常恢复（和摘头显回来一样，给一点反应时间）。
 // 手势小木牌也就是“速查表”：不写长句，一个动作一块牌（11-26 用户：要让玩家知道所有手势，但别写一大段文字）。
 using System.Collections;
@@ -70,7 +72,8 @@ namespace PaperSiege
             var look = tagCenter - d.head.transform.position; look.y = 0;
             tagRoot.rotation = Quaternion.LookRotation(look.sqrMagnitude > 1e-4f ? look : f, Vector3.up);
             // 木签缩到 0.75：绳长按缩放换算，让木签停在 tagCenter
-            pauseTag.CordLen = (a.ceilingHeight - tagCenter.y) / 0.75f - 0.022f;
+            // 12-12 修：沉浸模式挂点是横臂（knot 只比木签高 20 cm），原来照天花板算出 2 米多的绳，木签垂进石山肚子里看不见
+            pauseTag.CordLen = (knot.y - tagCenter.y) / 0.75f - 0.022f;
         }
 
         void Update()
@@ -115,7 +118,7 @@ namespace PaperSiege
 
         void Resume()
         {
-            if (!d.paused || resume != null) return;
+            if (!d.paused || resume != null || switching) return;
             resume = StartCoroutine(ResumeRun());
         }
 
@@ -128,8 +131,8 @@ namespace PaperSiege
             resume = null;
         }
 
-        void Restart() { CloseNow(); d.StartLevel(d.levelIndex); }
-        void ToTitle() { CloseNow(); d.GoTitle(); }
+        void Restart() { if (switching) return; CloseNow(); d.StartLevel(d.levelIndex); }
+        void ToTitle() { if (switching) return; CloseNow(); d.GoTitle(); }
 
         void CloseNow()
         {
@@ -148,9 +151,10 @@ namespace PaperSiege
         Vector3 boardRest;
         const float StickHalf = 0.15f;
 
-        void BuildBoard()
+        void BuildBoard() => BuildBoard(false);
+        void BuildBoard(bool instant)
         {
-            btns.Clear(); cards.Clear();
+            btns.Clear(); cards.Clear(); sceneTags.Clear();
             board = new GameObject("PauseBoard");
             var head = d.head.transform.position;
             var f = Vector3.ProjectOnPlane(d.head.transform.forward, Vector3.up);
@@ -166,11 +170,15 @@ namespace PaperSiege
             var stickMesh = CoverMenu.M("CV_Stick") ?? CoverMenu.M("CV_TagArm");
 
             // 左：手势横木
-            anchors = new Vector3[4];
+            anchors = new Vector3[6];
             var sg = Stick(boardRoot, new Vector3(-0.1f, 0, 0), 1f, stickMesh, cover, 0);
             // 右：按钮横木（短一点）
             var sb = Stick(boardRoot, new Vector3(0.2f, 0.01f, 0), 0.55f, stickMesh, cover, 1);
             cords = new[] { Cord(), Cord(), Cord(), Cord() };
+            // 沉浸模式没有天花板：两根横木各系在一盏孔明灯底下（12-12 用户：绳子别伸进天空）
+            lanterns = Progress.Immersive
+                ? new[] { SkyLantern.Make(boardRoot, new Vector3(-0.1f, 0.3f, 0.01f), 0.13f), SkyLantern.Make(boardRoot, new Vector3(0.2f, 0.26f, 0.01f), 0.11f) }
+                : null;
 
             // 按钮：继续 / 重来 / 回标题，首尾相连挂成一串
             var defs = new (string zh, System.Action act)[] { ("继续", Resume), ("重来", Restart), ("回标题", ToTitle) };
@@ -194,10 +202,81 @@ namespace PaperSiege
                 float cordLen = top ? 0.018f : 0.018f + GestureCard.H + 0.016f;
                 cards.Add(GestureCard.Build(sg, new Vector3(x, -0.004f, 0), cordLen, kinds[i], i));
             }
-            StartCoroutine(OpenBoard());
+
+            // 12-12 场景横木：吊在按钮串最后一块（回标题）底孔下面，三块小木签“真实房间 / 房间调暗 / 沉浸天空”，当前那档红铅笔圈住
+            //   （按钮串三节 = (2.5+4)+(2.6+4)×2 cm × 0.82 ≈ 16.2 cm，底孔在横木下 16.6 cm；场景横木再低 3.4 cm，眼下约 19°，伸手够得到）
+            var ss = Stick(boardRoot, new Vector3(0.2f, -0.19f, 0), 1.15f, stickMesh, cover, 2);
+            sceneCord = Cord();
+            var names = new[] { "真实房间", "房间调暗", "沉浸天空" };
+            for (int i = 0; i < 3; i++)
+            {
+                int mode = i;
+                var t = HangTag.Build(ss, new Vector3((i - 1) * 0.104f, -0.004f, 0), 0.02f, CoverMenu.M("CV_Tag"), cover, 10 + i);
+                t.transform.localScale = Vector3.one * 0.75f;   // 字在 0.62 m 外 ≥ 1.1°
+                t.button.pressRadius = 0.04f;
+                t.Set(names[i], () => SetScene(mode), true, 0);
+                t.drop = 0; t.Hold(true);
+                sceneTags.Add(t);
+                if (mode == Progress.SceneMode) Circle(t.transform.Find("Swing/Tag/Look"));
+            }
+
+            if (instant)
+            {
+                foreach (var t in btns) { t.drop = 1; t.Hold(false); }
+                foreach (var t in sceneTags) { t.drop = 1; t.Hold(false); }
+                foreach (var c in cards) c.drop = 1;
+            }
+            else StartCoroutine(OpenBoard());
+        }
+
+        readonly List<HangTag> sceneTags = new();
+        LineRenderer sceneCord;
+        bool switching;
+
+        /// <summary>红铅笔在当前场景那块木签的字外面圈一圈（手画的：起笔收笔错开一点，不封死）</summary>
+        static void Circle(Transform look)
+        {
+            if (!look) return;
+            var lr = new GameObject("Chosen").AddComponent<LineRenderer>();
+            lr.transform.SetParent(look, false);
+            lr.useWorldSpace = false; lr.positionCount = 30; lr.widthMultiplier = 0.0015f;
+            lr.numCapVertices = 2; lr.numCornerVertices = 2;
+            lr.sharedMaterial = new Material(Resources.Load<Material>("Cover/M_Cord")) { color = new Color(0.66f, 0.29f, 0.23f) };
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            for (int i = 0; i < 30; i++)
+            {
+                float u = i / 29f, a = Mathf.Lerp(-0.35f, Mathf.PI * 2f + 0.25f, u) + 2.6f;
+                float rx = 0.057f + u * 0.003f, ry = 0.0128f + u * 0.0012f;   // 收笔比起笔大一圈
+                lr.SetPosition(i, new Vector3(Mathf.Cos(a) * rx, -0.0227f + Mathf.Sin(a) * ry + u * 0.0012f, -0.0058f));
+            }
+        }
+
+        // 换场景：先拉幕布遮住眼前 → 换外景 / 虚拟桌 / 透视 → 暂停板按新模式瞬间重建（孔明灯 / 天花板绳跟着变）→ 撤幕布
+        public void SetScene(int mode)
+        {
+            if (switching || mode == Progress.SceneMode || !board || resume != null) return;
+            StartCoroutine(SceneRun(mode));
+        }
+
+        IEnumerator SceneRun(int mode)
+        {
+            switching = true;
+            foreach (var t in btns) t.Hold(true);
+            foreach (var t in sceneTags) t.Hold(true);
+            yield return ViewFade.To(1f, 0.35f);
+            Progress.SceneMode = mode;
+            d.arena.ApplySceneMode(true);
+            MRRig.Reapply();
+            if (board) Destroy(board);
+            board = null;
+            if (d.paused && d.phase == Director.Phase.Battle) BuildBoard(true);
+            yield return null;
+            yield return ViewFade.To(0f, 0.5f);
+            switching = false;
         }
 
         Vector3[] anchors;
+        SkyLantern[] lanterns;
 
         /// <summary>横木：外观按 scale 缩短；返回不缩放的挂点（子物体挂上去不会被拉扁）</summary>
         Transform Stick(Transform parent, Vector3 at, float scale, Mesh mesh, Material mat, int slot)
@@ -232,7 +311,16 @@ namespace PaperSiege
             for (int i = 0; i < 4; i++)
             {
                 var p = boardRoot.TransformPoint(anchors[i]);
-                cords[i].SetPosition(0, p); cords[i].SetPosition(1, new Vector3(p.x, ceil, p.z));
+                cords[i].SetPosition(0, p);
+                cords[i].SetPosition(1, lanterns != null && lanterns[i / 2] ? lanterns[i / 2].RingPointToward(p) : new Vector3(p.x, ceil, p.z));
+            }
+            // 场景横木中间一根短绳，系到回标题木签的底孔
+            if (sceneCord && btns.Count > 0)
+            {
+                var last = btns[btns.Count - 1].transform.Find("Swing/Tag/Look");
+                var top = last ? last.TransformPoint(new Vector3(0, -0.04f, 0)) : boardRoot.TransformPoint(new Vector3(0.2f, -0.156f, 0));
+                sceneCord.SetPosition(0, boardRoot.TransformPoint(new Vector3(0.2f, -0.19f, 0)));
+                sceneCord.SetPosition(1, top);
             }
         }
 
@@ -251,6 +339,8 @@ namespace PaperSiege
                 for (float k = 0; k < 1f; k += Time.unscaledDeltaTime / 0.2f) { btns[i].drop = 1 - (1 - k) * (1 - k); yield return null; }
                 btns[i].drop = 1; btns[i].Hold(false);
             }
+            for (float k = 0; k < 1f; k += Time.unscaledDeltaTime / 0.25f) { foreach (var t in sceneTags) t.drop = 1 - (1 - k) * (1 - k); yield return null; }
+            foreach (var t in sceneTags) { t.drop = 1; t.Hold(false); }
             foreach (var c in cards)
             {
                 for (float k = 0; k < 1f; k += Time.unscaledDeltaTime / 0.12f) { c.drop = k; yield return null; }
@@ -262,10 +352,12 @@ namespace PaperSiege
         {
             if (!board) yield break;
             foreach (var t in btns) t.Hold(true);
+            foreach (var t in sceneTags) t.Hold(true);
             var p0 = boardRoot.position;
             for (float k = 0; k < 1f; k += Time.unscaledDeltaTime / 0.4f)
             {
                 foreach (var t in btns) t.drop = 1 - Mathf.Clamp01(k * 2.5f);
+                foreach (var t in sceneTags) t.drop = 1 - Mathf.Clamp01(k * 2.5f);
                 foreach (var c in cards) c.drop = 1 - Mathf.Clamp01(k * 2.5f);
                 boardRoot.position = p0 + Vector3.up * 0.5f * k * k;
                 yield return null;
